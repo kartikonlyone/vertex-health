@@ -22,6 +22,21 @@ pool.on('connection', (c) => c.query("SET time_zone = '+05:30'"));
 
 export const q = async (sql, params = []) => (await pool.query(sql, params))[0];
 
+// Idempotent auto-migration: adds columns the code needs if the live DB was created from an older schema.sql
+export async function ensureSchema() {
+  try {
+    const cols = await q(`SELECT COLUMN_NAME name, CHARACTER_MAXIMUM_LENGTH len FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'reviews'`);
+    if (!cols.length) return; // fresh DB without tables yet
+    const has = (n) => cols.find((c) => c.name === n);
+    const steps = [];
+    if (has('customer_phone') && Number(has('customer_phone').len) < 20) steps.push('ALTER TABLE reviews MODIFY COLUMN customer_phone VARCHAR(20) NOT NULL');
+    if (!has('is_admin')) steps.push('ALTER TABLE reviews ADD COLUMN is_admin BOOLEAN NOT NULL DEFAULT FALSE');
+    if (!has('admin_reply')) steps.push('ALTER TABLE reviews ADD COLUMN admin_reply VARCHAR(1000) NULL');
+    if (!has('replied_at')) steps.push('ALTER TABLE reviews ADD COLUMN replied_at DATETIME NULL');
+    for (const s of steps) { await q(s); console.log('DB migrated:', s); }
+  } catch (e) { console.error('ensureSchema failed (run server/migrations/*.sql manually):', e.message); }
+}
+
 export async function tx(fn) {
   const conn = await pool.getConnection();
   try {

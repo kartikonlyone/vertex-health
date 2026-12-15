@@ -8,7 +8,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import publicRoutes from './routes/public.js';
 import adminRoutes from './routes/admin.js';
-import { pool } from './db.js';
+import { pool, ensureSchema } from './db.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -51,5 +51,6 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: 'Something went wrong. Please try again.' });
 });
 
+await ensureSchema();
 const port = Number(process.env.PORT || 5000);
 app.listen(port, () => console.log(`Vertex Health API running on http://localhost:${port}`));

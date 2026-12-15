@@ -119,6 +119,12 @@ r.put('/products/:id', upload.single('image'), wrap(async (req, res) => {
     [p.name, p.brand, p.category, p.image_url || old.image_url, p.highlights, p.mrp, p.cost_price, p.selling_price, p.member_price, p.stock_qty, p.batch_no, p.expiry_date, p.is_active, req.params.id]);
   res.json({ ok: true });
 }));
+// Quick show/hide switch: touches only is_active (no full-form validation)
+r.patch('/products/:id', wrap(async (req, res) => {
+  const out = await q('UPDATE products SET is_active=? WHERE id=?', [req.body.is_active ? 1 : 0, req.params.id]);
+  if (!out.affectedRows) throw new HttpError(404, 'Product not found');
+  res.json({ ok: true });
+}));
 r.delete('/products/:id', wrap(async (req, res) => {
   const [used] = await q('SELECT COUNT(*) c FROM order_items WHERE product_id=?', [req.params.id]);
   if (used.c > 0) {

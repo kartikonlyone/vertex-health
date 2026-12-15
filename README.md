@@ -84,3 +84,11 @@ Use pm2 + nginx + HTTPS (Let's Encrypt). PWA install needs HTTPS.
 1. Admin > Dispatch: filter *Today + Evening slot*, tick "Group by Landmark" and print Delivery Slips.
 2. Buy the confirmed items (JIT), mark orders **Packed**, then **Out for Delivery** (one-click WhatsApp message), then **Delivered** after cash/UPI.
 3. Restock alerts: Inventory tab > "Customer restock requests" > Notify.
+
+## Update notes (Dec 2026)
+**Database (run once on your live TiDB):** `server/migrations/2026-12-reviews-and-plans.sql`
+**Plans:** Monthly ₹99, Quarterly ₹399, Yearly ₹999 (edit `PLANS` in `server/src/lib.js`).
+**Vercel env vars:** `VITE_API_BASE=https://<your-render-app>.onrender.com`, `VITE_SITE_URL=https://<your-site>.vercel.app` (needed for WhatsApp preview image and uploaded product images).
+**Render env:** `CORS_ORIGIN=https://<your-site>.vercel.app`.
+**Keep backend awake:** UptimeRobot HTTP monitor on `https://<your-render-app>.onrender.com/health` every 5 min.
+**Uploads on Render:** the free disk is wiped on every deploy/restart, so use the *Image URL* field (Cloudinary / Imgur / ImageKit) for product photos instead of file upload.

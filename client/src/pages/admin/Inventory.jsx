@@ -12,7 +12,7 @@ export default function Inventory({ A }) {
   useEffect(load, []); // eslint-disable-line
 
   const filtered = useMemo(() => (rows || []).filter((p) => `${p.name} ${p.brand} ${p.batch_no || ''}`.toLowerCase().includes(q.toLowerCase())), [rows, q]);
-  const toggle = async (p) => { try { await A.put(`/products/${p.id}`, toForm({ ...p, is_active: !p.is_active })); load(); } catch (e) { toast(e.message, 'err'); } };
+  const toggle = async (p) => { try { await A.patch(`/products/${p.id}`, { is_active: !p.is_active }); load(); } catch (e) { toast(e.message, 'err'); } };
   const remove = async (p) => { if (!confirm(`Delete "${p.name}"?`)) return; try { const r = await A.del(`/products/${p.id}`); toast(r.message || 'Deleted'); load(); } catch (e) { toast(e.message, 'err'); } };
   const notified = async (a) => { await A.patch(`/stock-alerts/${a.id}`, { is_notified: true }); load(); };
 
