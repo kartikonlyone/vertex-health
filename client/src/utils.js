@@ -28,7 +28,12 @@ export function orderWhatsAppText(o) {
   ].filter((x) => x !== null).join('\n');
 }
 
-export const imgSrc = (p) => p?.image_url || '/img/wellness.svg';
+// Uploaded images live on the API server; on Vercel the API is on another domain (VITE_API_BASE)
+export const imgSrc = (p) => {
+  const u = p?.image_url;
+  if (!u) return '/img/wellness.svg';
+  return u.startsWith('/uploads') ? (import.meta.env.VITE_API_BASE || '') + u : u;
+};
 
 // "HH:MM:SS" cutoff vs current server time
 export const slotOpenToday = (slot, serverTime) => serverTime < slot.cutoff_time;

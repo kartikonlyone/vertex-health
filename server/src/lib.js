@@ -1,7 +1,7 @@
 export const PLANS = {
   Monthly: { price: 99, days: 30 },
-  Quarterly: { price: 249, days: 90 },
-  Yearly: { price: 499, days: 365 },
+  Quarterly: { price: 399, days: 90 },
+  Yearly: { price: 999, days: 365 },
 };
 
 export class HttpError extends Error {

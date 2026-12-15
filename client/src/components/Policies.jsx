@@ -15,7 +15,7 @@ export const POLICIES = {
     ['Cancellations', 'Orders can be cancelled before they are packed. Message us on WhatsApp with your order number.'],
   ] },
   vip: { title: 'VIP Membership Terms', body: [
-    ['Plans', 'Monthly ₹99 (30 days), Quarterly ₹249 (90 days), Yearly ₹499 (365 days). Plans start on the order date, or extend your current plan if you are already a member.'],
+    ['Plans', 'Monthly ₹99 (30 days), Quarterly ₹399 (90 days), Yearly ₹999 (365 days). Plans start on the order date, or extend your current plan if you are already a member.'],
     ['Benefits', 'VIP member prices on every product and free delivery above the member minimum order value while your plan is active.'],
     ['Payment', 'The membership fee is paid with your order (COD / UPI on delivery). If that order is cancelled or returned undelivered, the membership is cancelled as well.'],
     ['Non-refundable', 'Once the order is delivered, membership fees are non-refundable and non-transferable.'],

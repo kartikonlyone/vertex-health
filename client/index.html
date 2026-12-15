@@ -4,17 +4,54 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Vertex Health | Skincare, Baby Care & Home Healthcare Delivered</title>
-    <meta name="description" content="Vertex Health: your daily wellness, skincare & home healthcare store. Genuine products, scheduled delivery slots and VIP member prices." />
+    <meta name="description" content="Genuine OTC healthcare, skincare, baby care, hygiene & home medical devices delivered in scheduled slots. Join VIP from ₹99 for member prices." />
+    <meta name="keywords" content="skincare, baby care, diapers, BP monitor, glucometer, home healthcare, delivery, Delhi" />
     <meta name="theme-color" content="#0D9488" />
+    <link rel="canonical" href="__SITE_URL__/" />
+
+    <!-- WhatsApp / Facebook / LinkedIn link preview -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Vertex Health" />
+    <meta property="og:title" content="Vertex Health | Skincare, Baby Care & Home Healthcare Delivered" />
+    <meta property="og:description" content="Genuine skincare, baby care & home healthcare products at your door in scheduled slots. VIP member prices from ₹99." />
+    <meta property="og:url" content="__SITE_URL__/" />
+    <meta property="og:image" content="__SITE_URL__/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Vertex Health | Skincare, Baby Care & Home Healthcare Delivered" />
+    <meta name="twitter:description" content="Genuine skincare, baby care & home healthcare products delivered in scheduled slots." />
+    <meta name="twitter:image" content="__SITE_URL__/og-image.png" />
+
+    <script type="application/ld+json">
+      {"@context":"https://schema.org","@type":"Store","name":"Vertex Health","description":"Your Daily Wellness, Skincare & Home Healthcare Store","url":"__SITE_URL__/","image":"__SITE_URL__/og-image.png","areaServed":"Delhi NCR","priceRange":"₹₹"}
+    </script>
+
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <style>
+      /* Instant first paint before JavaScript loads (also what crawlers see) */
+      #boot{font-family:Inter,system-ui,sans-serif;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;background:linear-gradient(135deg,#0f766e,#0d9488 60%,#059669);color:#fff}
+      #boot h1{font-size:34px;font-weight:800;margin:14px 0 6px}#boot p{opacity:.9;max-width:420px;line-height:1.5}
+      #boot .bar{margin-top:22px;width:160px;height:4px;border-radius:4px;background:rgba(255,255,255,.3);overflow:hidden}
+      #boot .bar i{display:block;height:100%;width:40%;background:#fff;border-radius:4px;animation:b 1.1s infinite ease-in-out}
+      @keyframes b{0%{margin-left:-40%}100%{margin-left:100%}}
+    </style>
   </head>
   <body class="bg-slate-50 text-slate-800 antialiased">
-    <div id="root"></div>
+    <div id="root">
+      <div id="boot">
+        <img src="/icons/icon-192.png" width="72" height="72" alt="Vertex Health logo" style="border-radius:18px" />
+        <h1>Vertex Health</h1>
+        <p>Your Daily Wellness, Skincare &amp; Home Healthcare Store. Skincare, baby care, hygiene and home medical devices with scheduled doorstep delivery and VIP member prices.</p>
+        <div class="bar"><i></i></div>
+      </div>
+    </div>
+    <noscript>Please enable JavaScript to shop at Vertex Health.</noscript>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

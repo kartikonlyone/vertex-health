@@ -1,5 +1,3 @@
 {
-  "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
-  ]
+  "rewrites": [{ "source": "/((?!api|uploads|assets|icons|img|.*\\..*).*)", "destination": "/index.html" }]
 }

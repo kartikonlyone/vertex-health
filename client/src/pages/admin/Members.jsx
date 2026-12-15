@@ -40,7 +40,7 @@ function AddMember({ A, init, onClose, onDone }) {
       <form onSubmit={submit} className="space-y-3">
         <div><label className="label">Mobile number</label><input className="input" required maxLength={10} inputMode="numeric" value={p.phone} onChange={(e) => setP({ ...p, phone: e.target.value.replace(/\D/g, '') })} /></div>
         <div><label className="label">Name (needed for new customers)</label><input className="input" value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} /></div>
-        <div className="grid grid-cols-2 gap-3"><div><label className="label">Plan</label><select className="input" value={p.plan} onChange={(e) => setP({ ...p, plan: e.target.value })}><option value="Monthly">Monthly ₹99</option><option value="Quarterly">Quarterly ₹249</option><option value="Yearly">Yearly ₹499</option></select></div>
+        <div className="grid grid-cols-2 gap-3"><div><label className="label">Plan</label><select className="input" value={p.plan} onChange={(e) => setP({ ...p, plan: e.target.value })}><option value="Monthly">Monthly ₹99</option><option value="Quarterly">Quarterly ₹399</option><option value="Yearly">Yearly ₹999</option></select></div>
           <div><label className="label">Amount received ₹ (blank = plan price)</label><input className="input" type="number" min="0" value={p.amount_paid} onChange={(e) => setP({ ...p, amount_paid: e.target.value })} /></div></div>
         <button disabled={busy || p.phone.length !== 10} className="btn-primary w-full">Activate plan</button>
       </form>

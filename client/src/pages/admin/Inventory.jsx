@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, MessageCircle, Pencil, Plus, Search, Trash2 } from 'lucide-react';
-import { Modal, Spinner, toast } from '../../components/ui';
+import { AlertTriangle, MessageCircle, Pencil, Plus, Search, Star, Trash2 } from 'lucide-react';
+import { Modal, Spinner, StarPicker, Stars, toast } from '../../components/ui';
 import { CATEGORIES, customerWa, daysUntil, fmtDate, imgSrc, inr } from '../../utils';
 
 const EMPTY = { name: '', brand: '', category: 'Skincare', image_url: '', highlights: '', mrp: '', cost_price: '', selling_price: '', member_price: '', stock_qty: '', batch_no: '', expiry_date: '', is_active: true };
 const today = () => new Date().toISOString().slice(0, 10);
 
 export default function Inventory({ A }) {
-  const [rows, setRows] = useState(null); const [alerts, setAlerts] = useState([]); const [q, setQ] = useState(''); const [edit, setEdit] = useState(null);
+  const [rows, setRows] = useState(null); const [alerts, setAlerts] = useState([]); const [q, setQ] = useState(''); const [edit, setEdit] = useState(null); const [revFor, setRevFor] = useState(null);
   const load = () => { A.get('/products').then(setRows); A.get('/stock-alerts').then(setAlerts); };
   useEffect(load, []); // eslint-disable-line
 
@@ -24,8 +24,8 @@ export default function Inventory({ A }) {
 
       {!rows ? <div className="py-16"><Spinner /></div> : (
         <div className="card overflow-x-auto">
-          <table className="w-full min-w-[860px] text-left text-sm">
-            <thead className="border-b border-slate-100 bg-slate-50 text-[11px] uppercase text-slate-500"><tr><th className="p-3">Product</th><th className="p-3">Category</th><th className="p-3 text-right">MRP</th><th className="p-3 text-right">Cost</th><th className="p-3 text-right">Sell</th><th className="p-3 text-right">VIP</th><th className="p-3 text-right">Margin</th><th className="p-3 text-right">Stock</th><th className="p-3">Expiry</th><th className="p-3">Active</th><th className="p-3" /></tr></thead>
+          <table className="w-full min-w-[960px] text-left text-sm">
+            <thead className="border-b border-slate-100 bg-slate-50 text-[11px] uppercase text-slate-500"><tr><th className="p-3">Product</th><th className="p-3">Category</th><th className="p-3 text-right">MRP</th><th className="p-3 text-right">Cost</th><th className="p-3 text-right">Sell</th><th className="p-3 text-right">VIP</th><th className="p-3 text-right">Margin</th><th className="p-3 text-right">Stock</th><th className="p-3">Expiry</th><th className="p-3">Rating</th><th className="p-3">Active</th><th className="p-3" /></tr></thead>
             <tbody>{filtered.map((p) => {
               const dl = p.expiry_date ? daysUntil(p.expiry_date, today()) : null;
               return (
@@ -35,6 +35,7 @@ export default function Inventory({ A }) {
                   <td className="p-3 text-right text-xs"><span className={p.selling_price - p.cost_price > 0 ? 'text-emerald-600' : 'text-rose-600'}>{inr(p.selling_price - p.cost_price)}</span><br /><span className="text-slate-400">VIP {inr(p.member_price - p.cost_price)}</span></td>
                   <td className="p-3 text-right"><span className="font-bold">{p.stock_qty}</span>{p.stock_qty === 0 ? <span className="chip ml-1 bg-rose-100 text-rose-700">Out</span> : p.stock_qty < 5 ? <span className="chip ml-1 bg-amber-100 text-amber-700">Low</span> : null}</td>
                   <td className="p-3 text-xs">{p.expiry_date ? fmtDate(p.expiry_date) : '-'}{dl !== null && dl <= 60 && <span className={`chip ml-1 ${dl < 0 ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'}`}>{dl < 0 ? 'Expired' : `${dl}d`}</span>}</td>
+                  <td className="p-3"><button onClick={() => setRevFor(p)} className="flex items-center gap-1 rounded-lg bg-amber-50 px-2 py-1 text-xs font-bold text-amber-700 hover:bg-amber-100"><Star size={13} className="fill-amber-400 text-amber-400" />{p.review_count ? `${Number(p.avg_rating).toFixed(1)} (${p.review_count})` : 'Rate'}</button></td>
                   <td className="p-3"><button onClick={() => toggle(p)} role="switch" aria-checked={!!p.is_active} className={`relative h-6 w-11 rounded-full transition ${p.is_active ? 'bg-brand' : 'bg-slate-300'}`}><span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${p.is_active ? 'left-[22px]' : 'left-0.5'}`} /></button></td>
                   <td className="p-3"><div className="flex gap-1"><button onClick={() => setEdit({ ...p, highlights: (p.highlights || []).join('\n'), expiry_date: p.expiry_date || '' })} className="btn-ghost !p-2" aria-label="Edit"><Pencil size={15} /></button><button onClick={() => remove(p)} className="btn-ghost !p-2 text-rose-600" aria-label="Delete"><Trash2 size={15} /></button></div></td>
                 </tr>);
@@ -52,6 +53,7 @@ export default function Inventory({ A }) {
                 {!a.is_notified && <button onClick={() => notified(a)} className="btn-ghost !px-2 !py-1.5 text-xs">Done</button>}</div>
             </div>))}</div>)}
       </div>
+      {revFor && <ReviewsModal A={A} product={revFor} onClose={() => { setRevFor(null); load(); }} />}
       {edit && <ProductForm A={A} initial={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); }} />}
     </div>
   );
@@ -90,6 +92,35 @@ function ProductForm({ A, initial, onClose, onSaved }) {
         <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" className="h-4 w-4 accent-teal-600" checked={!!p.is_active} onChange={(e) => setP({ ...p, is_active: e.target.checked })} />Visible on store</label>
         <button disabled={busy} className="btn-primary w-full">{busy ? 'Saving…' : 'Save product'}</button>
       </form>
+    </Modal>
+  );
+}
+
+function ReviewsModal({ A, product, onClose }) {
+  const [rows, setRows] = useState(null); const [reply, setReply] = useState({}); const [n, setN] = useState({ rating: 5, comment: '' });
+  const load = () => A.get(`/reviews?product_id=${product.id}`).then(setRows);
+  useEffect(() => { load(); }, []); // eslint-disable-line
+  const addRating = async () => { try { await A.post('/reviews', { product_id: product.id, ...n }); setN({ rating: 5, comment: '' }); toast('Team rating added'); load(); } catch (e) { toast(e.message, 'err'); } };
+  const saveReply = async (r) => { try { await A.patch(`/reviews/${r.id}`, { admin_reply: reply[r.id] ?? r.admin_reply ?? '' }); toast('Reply saved'); setReply((x) => { const c = { ...x }; delete c[r.id]; return c; }); load(); } catch (e) { toast(e.message, 'err'); } };
+  const del = async (r) => { if (confirm('Delete this review permanently?')) { await A.del(`/reviews/${r.id}`); load(); } };
+  return (
+    <Modal title={`Reviews: ${product.name}`} onClose={onClose} wide>
+      <div className="mb-4 rounded-2xl border border-brand/30 bg-brand-50/40 p-3">
+        <div className="mb-2 text-sm font-bold">Add rating as "Vertex Health Team"</div>
+        <StarPicker value={n.rating} onChange={(v) => setN({ ...n, rating: v })} />
+        <textarea className="input mt-2" rows={2} placeholder="Comment (optional)" value={n.comment} onChange={(e) => setN({ ...n, comment: e.target.value })} />
+        <button onClick={addRating} className="btn-primary mt-2">Add rating</button>
+        <p className="mt-1 text-[11px] text-slate-500">Shown publicly with a "Vertex Health Team" label, not as a customer review.</p>
+      </div>
+      {!rows ? <Spinner /> : rows.length === 0 ? <p className="py-6 text-center text-sm text-slate-500">No reviews yet.</p> : (
+        <div className="space-y-3">{rows.map((r) => (
+          <div key={r.id} className="rounded-xl border border-slate-100 p-3">
+            <div className="flex items-start justify-between gap-2"><div><div className="flex items-center gap-2 text-sm font-semibold">{r.user_name}{r.is_admin ? <span className="chip bg-brand-50 text-brand-dark">Team</span> : <span className="chip bg-emerald-50 text-emerald-700">Verified</span>}{!r.is_admin && <span className="text-xs font-normal text-slate-400">{r.customer_phone}</span>}</div><Stars value={r.rating} size={13} /></div>
+              <button onClick={() => del(r)} className="btn-ghost !p-2 text-rose-600" aria-label="Delete review"><Trash2 size={15} /></button></div>
+            {r.comment && <p className="mt-1 text-sm text-slate-600">{r.comment}</p>}
+            <div className="mt-2 flex gap-2"><input className="input" placeholder={r.is_admin ? 'Replies are for customer reviews' : 'Write a public reply…'} disabled={!!r.is_admin} value={reply[r.id] ?? r.admin_reply ?? ''} onChange={(e) => setReply({ ...reply, [r.id]: e.target.value })} />
+              {!r.is_admin && <button onClick={() => saveReply(r)} className="btn-outline">{r.admin_reply ? 'Update' : 'Reply'}</button>}</div>
+          </div>))}</div>)}
     </Modal>
   );
 }

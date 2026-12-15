@@ -2,9 +2,14 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
+// Set VITE_SITE_URL (e.g. https://vertexhealth.vercel.app) on Vercel so share previews get absolute URLs
+const siteUrl = (process.env.VITE_SITE_URL || '').replace(/\/$/, '');
+const htmlSiteUrl = () => ({ name: 'html-site-url', transformIndexHtml: (html) => html.replaceAll('__SITE_URL__', siteUrl) });
+
 export default defineConfig({
   plugins: [
     react(),
+    htmlSiteUrl(),
     VitePWA({
       registerType: 'autoUpdate',
       manifest: false, // we ship our own public/manifest.json

@@ -13,7 +13,7 @@ import MemberCheckModal from '../components/MemberCheckModal';
 import AccountModal from '../components/AccountModal';
 import PolicyModal from '../components/Policies';
 import Footer from '../components/Footer';
-import { Toaster, Spinner } from '../components/ui';
+import { Toaster } from '../components/ui';
 import { CATEGORIES, inr, waLink } from '../utils';
 
 export default function Storefront() {
@@ -28,6 +28,8 @@ function Shop({ config, refreshConfig }) {
   const [products, setProducts] = useState(null); const [error, setError] = useState('');
   const [search, setSearch] = useState(''); const [cat, setCat] = useState('All');
   const [modal, setModal] = useState(null); // {type, ...}
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { if (products !== null) { setSlow(false); return; } const t = setTimeout(() => setSlow(true), 5000); return () => clearTimeout(t); }, [products]);
 
   const load = useCallback(() => {
     api.products({ search, category: cat }).then((r) => { setProducts(r); setError(''); }).catch((e) => setError(e.message));
@@ -60,7 +62,7 @@ function Shop({ config, refreshConfig }) {
         </div>
 
         {error ? <div className="card p-10 text-center text-sm text-rose-600">{error} <button onClick={load} className="ml-2 underline">Retry</button></div>
-          : products === null ? <div className="py-20"><Spinner /></div>
+          : products === null ? <Skeletons slow={slow} />
           : products.length === 0 ? (
             <div className="card flex flex-col items-center p-12 text-center"><PackageSearch size={40} className="text-slate-300" /><p className="mt-3 font-bold">No products found</p><p className="text-sm text-slate-500">Try a different search or category.</p></div>
           ) : (
@@ -86,6 +88,19 @@ function Shop({ config, refreshConfig }) {
       {modal?.type === 'account' && <AccountModal onClose={close} products={all} config={config} />}
       {modal?.type === 'policy' && <PolicyModal id={modal.id} onClose={close} />}
       <Toaster />
+    </div>
+  );
+}
+
+// Skeleton grid shown while products load (also covers a sleeping free-tier server)
+function Skeletons({ slow }) {
+  return (
+    <div>
+      {slow && <div className="mb-4 rounded-2xl bg-amber-50 p-3 text-center text-sm font-medium text-amber-800">Waking up our store server, this can take up to a minute the first time. Thanks for your patience!</div>}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5" aria-busy="true">
+        {Array.from({ length: 10 }).map((_, i) => (
+          <div key={i} className="card animate-pulse overflow-hidden"><div className="aspect-square bg-slate-200" /><div className="space-y-2 p-3"><div className="h-3 w-16 rounded bg-slate-200" /><div className="h-4 w-full rounded bg-slate-200" /><div className="h-4 w-2/3 rounded bg-slate-200" /><div className="h-6 w-24 rounded bg-slate-200" /><div className="h-9 rounded-xl bg-slate-200" /></div></div>))}
+      </div>
     </div>
   );
 }

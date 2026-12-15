@@ -29,7 +29,8 @@ app.use('/api/admin/login', rateLimit({ windowMs: 15 * 60 * 1000, max: 10, messa
 app.use(['/api/members/verify', '/api/orders/customer', '/api/reviews', '/api/stock-alerts'], rateLimit({ windowMs: 60 * 1000, max: 30, message: { error: 'Too many requests. Please slow down.' } }));
 app.use('/api/orders', rateLimit({ windowMs: 60 * 1000, max: 20, message: { error: 'Too many requests. Please slow down.' } }));
 
-app.get('/api/health', async (_req, res) => { await pool.query('SELECT 1'); res.json({ ok: true }); });
+// Ping this from UptimeRobot every 5-10 min so a free Render instance (and TiDB) stays awake
+app.get(['/health', '/api/health'], async (_req, res) => { try { await pool.query('SELECT 1'); res.json({ ok: true }); } catch { res.status(503).json({ ok: false }); } });
 app.use('/api/admin', adminRoutes);
 app.use('/api', publicRoutes);
 app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads'), { maxAge: '7d' }));

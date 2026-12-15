@@ -99,7 +99,7 @@ function productFromBody(req) {
 }
 
 r.get('/products', wrap(async (_req, res) => {
-  const rows = await q('SELECT * FROM products ORDER BY created_at DESC, id DESC');
+  const rows = await q(`SELECT p.*, rv.avg_rating, rv.review_count FROM products p LEFT JOIN (SELECT product_id, ROUND(AVG(rating),1) avg_rating, COUNT(*) review_count FROM reviews GROUP BY product_id) rv ON rv.product_id=p.id ORDER BY p.created_at DESC, p.id DESC`);
   res.json(rows.map((p) => ({ ...p, highlights: parseJSON(p.highlights, []), gallery_images: parseJSON(p.gallery_images, []) })));
 }));
 r.post('/products', upload.single('image'), wrap(async (req, res) => {
@@ -149,6 +149,9 @@ r.get('/orders', wrap(async (req, res) => {
 r.patch('/orders/:id', wrap(async (req, res) => {
   const status = req.body.order_status;
   if (!STATUSES.includes(status)) throw new HttpError(400, 'Invalid status');
+  const hasCost = req.body.delivery_expense !== undefined && req.body.delivery_expense !== '' && req.body.delivery_expense !== null;
+  const cost = Number(req.body.delivery_expense);
+  if (hasCost && !(cost >= 0 && cost <= 5000)) throw new HttpError(400, 'Enter a valid delivery cost');
   const out = await tx(async (conn) => {
     const Q = async (sql, p = []) => (await conn.query(sql, p))[0];
     const [o] = await Q('SELECT * FROM orders WHERE id=? FOR UPDATE', [req.params.id]);
@@ -169,10 +172,41 @@ r.patch('/orders/:id', wrap(async (req, res) => {
       }
     }
     await Q('UPDATE orders SET order_status=? WHERE id=?', [status, o.id]);
+    // Delivery cost entered by admin is deducted from this order's net profit
+    if (hasCost && ['Out for Delivery', 'Delivered', 'RTO'].includes(status)) {
+      const net = money(Number(o.subtotal_selling) - Number(o.discount_amount) - Number(o.total_cost) + Number(o.delivery_fee) - cost);
+      await Q('UPDATE orders SET delivery_expense=?, net_profit=? WHERE id=?', [cost, net, o.id]);
+    }
     return { ok: true, order_status: status };
   });
   res.json(out);
 }));
+
+/* ---------- Reviews (admin moderation) ---------- */
+r.get('/reviews', wrap(async (req, res) => {
+  const where = req.query.product_id ? 'WHERE rv.product_id = ?' : '';
+  res.json(await q(
+    `SELECT rv.id, rv.product_id, p.name product_name, rv.user_name, rv.customer_phone, rv.rating, rv.comment, rv.is_verified, rv.is_admin, rv.admin_reply, rv.replied_at, rv.created_at
+     FROM reviews rv JOIN products p ON p.id = rv.product_id ${where} ORDER BY rv.created_at DESC LIMIT 200`, req.query.product_id ? [req.query.product_id] : []));
+}));
+// Store team rating (clearly labelled "Vertex Health Team", never shown as a customer)
+r.post('/reviews', wrap(async (req, res) => {
+  const { product_id, rating, comment, name } = req.body;
+  const rt = Number(rating);
+  if (!Number.isInteger(rt) || rt < 1 || rt > 5) throw new HttpError(400, 'Rating must be 1 to 5');
+  const [p] = await q('SELECT id FROM products WHERE id=?', [product_id]);
+  if (!p) throw new HttpError(404, 'Product not found');
+  await q('INSERT INTO reviews (product_id,user_name,customer_phone,rating,comment,is_verified,is_admin) VALUES (?,?,?,?,?,0,1)',
+    [product_id, clean(name, 60) || 'Vertex Health Team', `admin-${Date.now()}`, rt, clean(comment, 1000)]);
+  res.status(201).json({ ok: true });
+}));
+r.patch('/reviews/:id', wrap(async (req, res) => {
+  const reply = clean(req.body.admin_reply, 1000);
+  const out = await q('UPDATE reviews SET admin_reply=?, replied_at=? WHERE id=?', [reply || null, reply ? new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 19).replace('T', ' ') : null, req.params.id]);
+  if (!out.affectedRows) throw new HttpError(404, 'Review not found');
+  res.json({ ok: true });
+}));
+r.delete('/reviews/:id', wrap(async (req, res) => { await q('DELETE FROM reviews WHERE id=?', [req.params.id]); res.json({ ok: true }); }));
 
 /* ---------- Slots ---------- */
 r.get('/slots', wrap(async (_req, res) => res.json(await q('SELECT * FROM delivery_slots ORDER BY cutoff_time'))));

@@ -132,7 +132,7 @@ export default function CartDrawer({ config, products, onRefresh }) {
                   <div className="flex items-start gap-3">
                     <div className="rounded-xl bg-amber-100 p-2 text-amber-700"><Crown size={18} /></div>
                     <div className="flex-1">
-                      <div className="text-sm font-bold text-slate-900">{plan ? `VIP ${plan} Pass added` : `Add ₹99 VIP Pass to save ${inr(Math.max(0, totals.vipSaving - 99))}`}</div>
+                      <div className="text-sm font-bold text-slate-900">{plan ? `VIP ${plan} Pass added` : `Add ₹${config?.plans?.[0]?.price ?? 99} VIP Pass to save ${inr(Math.max(0, totals.vipSaving - (config?.plans?.[0]?.price ?? 99)))}`}</div>
                       <p className="text-xs text-slate-600">{totals.vipSaving > 0 ? `VIP prices save ${inr(totals.vipSaving)} on this order.` : 'Unlock wholesale prices on every order.'} {plan && 'Prices updated.'}</p>
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         {(config?.plans || []).map((p) => <button key={p.name} onClick={() => setPlan(plan === p.name ? null : p.name)} className={`rounded-lg px-2.5 py-1 text-xs font-bold ring-1 transition ${plan === p.name ? 'bg-amber-500 text-white ring-amber-500' : 'bg-white text-slate-700 ring-slate-200 hover:ring-amber-400'}`}>{p.name} {inr(p.price)}</button>)}

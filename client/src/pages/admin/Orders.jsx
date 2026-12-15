@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { MapPin, MessageCircle, Printer, RefreshCw } from 'lucide-react';
-import { Spinner, StatusChip, toast } from '../../components/ui';
+import { Bike, MapPin, MessageCircle, Printer, RefreshCw } from 'lucide-react';
+import { Modal, Spinner, StatusChip, toast } from '../../components/ui';
 import BillModal from '../../components/BillModal';
 import { customerWa, fmtDate, inr } from '../../utils';
 
@@ -18,6 +18,7 @@ export default function Orders({ A }) {
   const [f, setF] = useState({ date: '', slot: 'All', status: 'All' });
   const [group, setGroup] = useState(false); const [rows, setRows] = useState(null); const [slots, setSlots] = useState([]); const [store, setStore] = useState(null);
   const [slip, setSlip] = useState(null);
+  const [costFor, setCostFor] = useState(null); // {o, status}
 
   const load = () => {
     const p = new URLSearchParams(); if (f.date) p.set('date', f.date); if (f.slot !== 'All') p.set('slot', f.slot); if (f.status !== 'All') p.set('status', f.status); if (group) p.set('sort', 'landmark');
@@ -26,9 +27,13 @@ export default function Orders({ A }) {
   useEffect(load, [f, group]); // eslint-disable-line
   useEffect(() => { A.get('/slots').then(setSlots); A.get('/store-config').then(setStore); }, []); // eslint-disable-line
 
-  const change = async (o, status) => {
-    if (['Cancelled', 'RTO'].includes(status) && !confirm(`Mark #${o.order_number} as ${status}? Stock will be restored and this cannot be undone.`)) return;
-    try { await A.patch(`/orders/${o.id}`, { order_status: status }); toast(`Marked ${status}`); load(); } catch (e) { toast(e.message, 'err'); }
+  const send = async (o, status, delivery_expense) => {
+    try { await A.patch(`/orders/${o.id}`, { order_status: status, delivery_expense }); toast(delivery_expense !== undefined ? `Marked ${status}. Delivery cost ${inr(delivery_expense)} deducted from profit` : `Marked ${status}`); load(); } catch (e) { toast(e.message, 'err'); }
+  };
+  const change = (o, status) => {
+    if (['Out for Delivery', 'Delivered', 'RTO'].includes(status)) return setCostFor({ o, status }); // ask delivery cost first
+    if (['Cancelled'].includes(status) && !confirm(`Mark #${o.order_number} as ${status}? Stock will be restored and this cannot be undone.`)) return;
+    send(o, status);
   };
 
   const summary = useMemo(() => {
@@ -56,6 +61,7 @@ export default function Orders({ A }) {
         <select value={o.order_status} onChange={(e) => change(o, e.target.value)} className="input !w-auto !py-1.5 text-xs font-semibold">{STATUSES.map((s) => <option key={s}>{s}</option>)}</select>
         <a href={customerWa(o.customer_phone, msg(o, o.order_status))} target="_blank" rel="noreferrer" className="btn !bg-[#25D366] !py-1.5 text-xs text-white"><MessageCircle size={14} />WhatsApp update</a>
         <button onClick={() => setSlip(o)} className="btn-outline !py-1.5 text-xs"><Printer size={14} />Delivery slip</button>
+        {['Out for Delivery', 'Delivered', 'RTO'].includes(o.order_status) && <button onClick={() => setCostFor({ o, status: o.order_status })} className="btn-outline !py-1.5 text-xs"><Bike size={14} />Delivery cost {inr(o.delivery_expense)}</button>}
       </div>
     </div>
   );
@@ -74,7 +80,25 @@ export default function Orders({ A }) {
       {!rows ? <div className="py-16"><Spinner /></div> : rows.length === 0 ? <div className="card p-10 text-center text-sm text-slate-500">No orders match these filters.</div>
         : groups ? groups.map(([k, list]) => <div key={k}><h3 className="mb-2 mt-4 flex items-center gap-2 text-sm font-bold text-brand-dark"><MapPin size={15} />{k} <span className="chip bg-brand-50">{list.length} order{list.length > 1 ? 's' : ''}</span></h3><div className="grid gap-3 lg:grid-cols-2">{list.map((o) => <Card key={o.id} o={o} />)}</div></div>)
         : <div className="grid gap-3 lg:grid-cols-2">{rows.map((o) => <Card key={o.id} o={o} />)}</div>}
+      {costFor && <CostModal data={costFor} onClose={() => setCostFor(null)} onSave={(v) => { send(costFor.o, costFor.status, v); setCostFor(null); }} />}
       {slip && <BillModal order={slip} mode="slip" store={store} onClose={() => setSlip(null)} />}
     </div>
+  );
+}
+
+function CostModal({ data, onClose, onSave }) {
+  const { o, status } = data; const [v, setV] = useState(String(o.delivery_expense ?? 25));
+  const items = Number(o.subtotal_selling) - Number(o.discount_amount) - Number(o.total_cost) + Number(o.delivery_fee);
+  const net = items - (Number(v) || 0);
+  return (
+    <Modal title={`Mark as ${status}`} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); onSave(Number(v) || 0); }} className="space-y-3">
+        <p className="text-sm text-slate-600">Order <b>#{o.order_number}</b>. Enter what this delivery cost you (rider fuel / pay / courier). It is deducted from this order's net profit.</p>
+        <div><label className="label">Delivery cost ₹</label><input className="input" type="number" min="0" step="1" autoFocus value={v} onChange={(e) => setV(e.target.value)} /></div>
+        <div className="rounded-xl bg-slate-50 p-3 text-sm"><div className="flex justify-between"><span>Margin before delivery cost</span><b>{inr(items)}</b></div><div className="flex justify-between"><span>Delivery cost</span><b>- {inr(Number(v) || 0)}</b></div>
+          <div className={`mt-1 flex justify-between border-t pt-1 font-extrabold ${net >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}><span>Net profit of this order</span><span>{inr(net)}</span></div></div>
+        <button className="btn-primary w-full">Save & mark {status}</button>
+      </form>
+    </Modal>
   );
 }

@@ -138,10 +138,13 @@ CREATE TABLE reviews (
   id INT AUTO_INCREMENT PRIMARY KEY,
   product_id INT NOT NULL,
   user_name VARCHAR(120) NOT NULL,
-  customer_phone CHAR(10) NOT NULL,
+  customer_phone VARCHAR(20) NOT NULL,
   rating TINYINT NOT NULL,
   comment VARCHAR(1000) NULL,
   is_verified BOOLEAN NOT NULL DEFAULT TRUE,
+  is_admin BOOLEAN NOT NULL DEFAULT FALSE,
+  admin_reply VARCHAR(1000) NULL,
+  replied_at DATETIME NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_review (product_id, customer_phone),
   CONSTRAINT chk_rating CHECK (rating BETWEEN 1 AND 5),
@@ -198,8 +201,8 @@ INSERT INTO users (name,phone,address,landmark,pincode,is_member,membership_plan
  ('Amit Singh','9810000003','22, Paharganj Main Bazar','Near Imperial Cinema','110055',FALSE,NULL,NULL);
 
 INSERT INTO memberships (user_id,plan_name,amount_paid,start_date,end_date,status) VALUES
- (1,'Quarterly',249,DATE_SUB(CURDATE(), INTERVAL 85 DAY),DATE_ADD(CURDATE(), INTERVAL 5 DAY),'Active'),
- (2,'Yearly',499,DATE_SUB(CURDATE(), INTERVAL 65 DAY),DATE_ADD(CURDATE(), INTERVAL 300 DAY),'Active');
+ (1,'Quarterly',399,DATE_SUB(CURDATE(), INTERVAL 85 DAY),DATE_ADD(CURDATE(), INTERVAL 5 DAY),'Active'),
+ (2,'Yearly',999,DATE_SUB(CURDATE(), INTERVAL 65 DAY),DATE_ADD(CURDATE(), INTERVAL 300 DAY),'Active');
 
 INSERT INTO orders (order_number,user_id,customer_name,customer_phone,delivery_address,landmark,pincode,delivery_date,delivery_slot,subtotal_mrp,subtotal_selling,discount_amount,coupon_code,total_cost,delivery_fee,delivery_expense,membership_plan,membership_fee,member_pricing,total_payable,net_profit,payment_mode,order_status,created_at) VALUES
 ('VH000001',1,'Rohit Sharma','9810000001','H-12, Gali 4, Mahipalpur','Near Metro Pillar 214','110037',DATE_SUB(CURDATE(), INTERVAL 9 DAY),'Evening (6:00 PM - 9:00 PM)',1697,1289,0,NULL,1114,0,25,NULL,0,1,1289,150,'COD','Delivered',DATE_SUB(NOW(), INTERVAL 10 DAY)),

@@ -68,7 +68,7 @@ r.get('/products/:id', wrap(async (req, res) => {
   if (!rows.length) throw new HttpError(404, 'Product not found');
   const p = shapeProduct(rows[0]);
   const reviews = await q(
-    `SELECT id,user_name,rating,comment,is_verified,DATE(created_at) AS created_at FROM reviews WHERE product_id=? AND is_verified=1 ORDER BY created_at DESC LIMIT 20`, [p.id]);
+    `SELECT id,user_name,rating,comment,is_verified,is_admin,admin_reply,DATE(replied_at) AS replied_at,DATE(created_at) AS created_at FROM reviews WHERE product_id=? ORDER BY created_at DESC LIMIT 30`, [p.id]);
   const related = (await q(
     `SELECT ${PUBLIC_COLS}, rv.avg_rating, rv.review_count FROM products p ${withRating}
      WHERE p.category=? AND p.id<>? AND p.is_active=1 ORDER BY (p.stock_qty>0) DESC, RAND() LIMIT 4`, [p.category, p.id])).map(shapeProduct);

@@ -2,14 +2,23 @@ import { useEffect, useState } from 'react';
 import { Bell, CalendarClock, CheckCircle2, Crown, Minus, Plus, ShieldCheck } from 'lucide-react';
 import { api } from '../api';
 import { useCart } from '../context/CartContext';
-import { Modal, Spinner, Stars } from './ui';
+import { useAuth } from '../context/AuthContext';
+import { Modal, Spinner, Stars, StarPicker, toast } from './ui';
 import { fmtDate, imgSrc, inr, pctOff } from '../utils';
 
 export default function ProductModal({ id, onClose, onOpen, onNotify }) {
   const [p, setP] = useState(null);
   const [err, setErr] = useState('');
   const { qtyOf, add, setQty, memberPricing } = useCart();
-  useEffect(() => { setP(null); api.product(id).then(setP).catch((e) => setErr(e.message)); }, [id]);
+  const auth = useAuth();
+  const [rv, setRv] = useState({ open: false, phone: auth.phone || '', rating: 5, comment: '', busy: false });
+  const load = () => api.product(id).then(setP).catch((e) => setErr(e.message));
+  useEffect(() => { setP(null); load(); }, [id]); // eslint-disable-line
+  const sendReview = async () => {
+    setRv((x) => ({ ...x, busy: true }));
+    try { const r = await api.review({ product_id: id, phone: rv.phone, rating: rv.rating, comment: rv.comment }); toast(r.message); setRv((x) => ({ ...x, open: false, comment: '', busy: false })); load(); }
+    catch (e) { toast(e.message, 'err'); setRv((x) => ({ ...x, busy: false })); }
+  };
 
   return (
     <Modal title="Product details" onClose={onClose} wide>
@@ -68,12 +77,23 @@ export default function ProductModal({ id, onClose, onOpen, onNotify }) {
             )}
 
             <section className="mt-6">
-              <h4 className="mb-2 text-sm font-bold text-slate-900">Verified buyer reviews</h4>
-              {p.reviews.length === 0 ? <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No reviews yet. Delivered an order? Rate it from My Account & Bills.</p> : (
+              <div className="mb-2 flex items-center justify-between"><h4 className="text-sm font-bold text-slate-900">Ratings & reviews</h4>
+                <button onClick={() => setRv((x) => ({ ...x, open: !x.open }))} className="btn-outline !px-3 !py-1.5 text-xs">Write a review</button></div>
+              {rv.open && (
+                <div className="mb-3 space-y-3 rounded-xl border border-brand/30 bg-brand-50/40 p-3">
+                  <p className="text-xs text-slate-600">Only customers whose order of this product was delivered can review it.</p>
+                  <input className="input" inputMode="numeric" maxLength={10} placeholder="Your order mobile number" value={rv.phone} onChange={(e) => setRv({ ...rv, phone: e.target.value.replace(/\D/g, '') })} />
+                  <StarPicker value={rv.rating} onChange={(n) => setRv({ ...rv, rating: n })} />
+                  <textarea className="input" rows={2} placeholder="Share your experience (optional)" value={rv.comment} onChange={(e) => setRv({ ...rv, comment: e.target.value })} />
+                  <button onClick={sendReview} disabled={rv.busy || rv.phone.length !== 10} className="btn-primary w-full">Submit review</button>
+                </div>)}
+              {p.reviews.length === 0 ? <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No reviews yet. Be the first to review after your order is delivered.</p> : (
                 <div className="space-y-3">{p.reviews.map((r) => (
                   <div key={r.id} className="rounded-xl border border-slate-100 p-3">
-                    <div className="flex items-center justify-between"><span className="text-sm font-semibold">{r.user_name}</span><span className="chip bg-emerald-50 text-emerald-700"><CheckCircle2 size={11} className="mr-1" />Verified Buyer</span></div>
+                    <div className="flex items-center justify-between"><span className="text-sm font-semibold">{r.user_name}</span>
+                      {r.is_admin ? <span className="chip bg-brand-50 text-brand-dark">Vertex Health Team</span> : r.is_verified ? <span className="chip bg-emerald-50 text-emerald-700"><CheckCircle2 size={11} className="mr-1" />Verified Buyer</span> : null}</div>
                     <Stars value={r.rating} size={13} />{r.comment && <p className="mt-1 text-sm text-slate-600">{r.comment}</p>}
+                    {r.admin_reply && <div className="mt-2 rounded-lg bg-slate-50 p-2.5 text-sm"><div className="text-[11px] font-bold text-brand-dark">Reply from Vertex Health</div><p className="text-slate-600">{r.admin_reply}</p></div>}
                   </div>))}</div>
               )}
             </section>
