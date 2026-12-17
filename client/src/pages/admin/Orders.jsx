@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Bike, MapPin, MessageCircle, Printer, RefreshCw } from 'lucide-react';
-import { Modal, Spinner, StatusChip, toast } from '../../components/ui';
+import { Modal, Pager, Spinner, StatusChip, toast } from '../../components/ui';
 import BillModal from '../../components/BillModal';
 import { customerWa, fmtDate, inr } from '../../utils';
 
@@ -19,12 +19,14 @@ export default function Orders({ A }) {
   const [group, setGroup] = useState(false); const [rows, setRows] = useState(null); const [slots, setSlots] = useState([]); const [store, setStore] = useState(null);
   const [slip, setSlip] = useState(null);
   const [costFor, setCostFor] = useState(null); // {o, status}
+  const [page, setPage] = useState(1); const [meta, setMeta] = useState({ total: 0, pages: 1 }); const SIZE = 12;
+  const setFilter = (v) => { setPage(1); setFilter(v); };
 
   const load = () => {
-    const p = new URLSearchParams(); if (f.date) p.set('date', f.date); if (f.slot !== 'All') p.set('slot', f.slot); if (f.status !== 'All') p.set('status', f.status); if (group) p.set('sort', 'landmark');
-    A.get(`/orders?${p}`).then(setRows).catch((e) => toast(e.message, 'err'));
+    const p = new URLSearchParams(); if (f.date) p.set('date', f.date); if (f.slot !== 'All') p.set('slot', f.slot); if (f.status !== 'All') p.set('status', f.status); if (group) p.set('sort', 'landmark'); p.set('page', page); p.set('limit', SIZE);
+    A.get(`/orders?${p}`).then((r) => { setRows(r.items); setMeta({ total: r.total, pages: r.pages }); if (r.page !== page) setPage(r.page); }).catch((e) => toast(e.message, 'err'));
   };
-  useEffect(load, [f, group]); // eslint-disable-line
+  useEffect(load, [f, group, page]); // eslint-disable-line
   useEffect(() => { A.get('/slots').then(setSlots); A.get('/store-config').then(setStore); }, []); // eslint-disable-line
 
   const send = async (o, status, delivery_expense) => {
@@ -38,9 +40,8 @@ export default function Orders({ A }) {
 
   const summary = useMemo(() => {
     if (!rows) return '';
-    const open = rows.filter((r) => ['Pending', 'Packed', 'Out for Delivery'].includes(r.order_status)).length;
-    return `${rows.length} orders · ${open} to deliver`;
-  }, [rows]);
+    return `${meta.total} orders`;
+  }, [rows, meta]);
 
   const groups = useMemo(() => {
     if (!rows || !group) return null;
@@ -71,15 +72,16 @@ export default function Orders({ A }) {
       <div className="flex flex-wrap items-center justify-between gap-2"><div><h1 className="text-xl font-extrabold">Batch Dispatch & Orders</h1><p className="text-sm text-slate-500">{summary}{f.slot !== 'All' && f.date ? ` — ${fmtDate(f.date)}, ${f.slot.split(' (')[0]}` : ''}</p></div>
         <button onClick={load} className="btn-outline"><RefreshCw size={15} />Refresh</button></div>
       <div className="card flex flex-wrap items-end gap-3 p-3">
-        <div><label className="label">Delivery date</label><input type="date" className="input" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></div>
-        <div><label className="label">Time slot</label><select className="input" value={f.slot} onChange={(e) => setF({ ...f, slot: e.target.value })}><option>All</option>{slots.map((s) => <option key={s.id}>{s.slot_label}</option>)}</select></div>
-        <div><label className="label">Status</label><select className="input" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option>All</option>{STATUSES.map((s) => <option key={s}>{s}</option>)}</select></div>
-        <label className="flex cursor-pointer items-center gap-2 pb-2 text-sm font-semibold"><input type="checkbox" checked={group} onChange={(e) => setGroup(e.target.checked)} className="h-4 w-4 accent-teal-600" />Group by Landmark / Area</label>
-        {(f.date || f.slot !== 'All' || f.status !== 'All') && <button onClick={() => setF({ date: '', slot: 'All', status: 'All' })} className="btn-ghost !py-2 text-xs">Clear</button>}
+        <div><label className="label">Delivery date</label><input type="date" className="input" value={f.date} onChange={(e) => setFilter({ ...f, date: e.target.value })} /></div>
+        <div><label className="label">Time slot</label><select className="input" value={f.slot} onChange={(e) => setFilter({ ...f, slot: e.target.value })}><option>All</option>{slots.map((s) => <option key={s.id}>{s.slot_label}</option>)}</select></div>
+        <div><label className="label">Status</label><select className="input" value={f.status} onChange={(e) => setFilter({ ...f, status: e.target.value })}><option>All</option>{STATUSES.map((s) => <option key={s}>{s}</option>)}</select></div>
+        <label className="flex cursor-pointer items-center gap-2 pb-2 text-sm font-semibold"><input type="checkbox" checked={group} onChange={(e) => { setPage(1); setGroup(e.target.checked); }} className="h-4 w-4 accent-teal-600" />Group by Landmark / Area</label>
+        {(f.date || f.slot !== 'All' || f.status !== 'All') && <button onClick={() => setFilter({ date: '', slot: 'All', status: 'All' })} className="btn-ghost !py-2 text-xs">Clear</button>}
       </div>
       {!rows ? <div className="py-16"><Spinner /></div> : rows.length === 0 ? <div className="card p-10 text-center text-sm text-slate-500">No orders match these filters.</div>
         : groups ? groups.map(([k, list]) => <div key={k}><h3 className="mb-2 mt-4 flex items-center gap-2 text-sm font-bold text-brand-dark"><MapPin size={15} />{k} <span className="chip bg-brand-50">{list.length} order{list.length > 1 ? 's' : ''}</span></h3><div className="grid gap-3 lg:grid-cols-2">{list.map((o) => <Card key={o.id} o={o} />)}</div></div>)
         : <div className="grid gap-3 lg:grid-cols-2">{rows.map((o) => <Card key={o.id} o={o} />)}</div>}
+      <Pager page={page} pages={meta.pages} total={meta.total} size={SIZE} onChange={setPage} />
       {costFor && <CostModal data={costFor} onClose={() => setCostFor(null)} onSave={(v) => { send(costFor.o, costFor.status, v); setCostFor(null); }} />}
       {slip && <BillModal order={slip} mode="slip" store={store} onClose={() => setSlip(null)} />}
     </div>

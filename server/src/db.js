@@ -25,6 +25,8 @@ export const q = async (sql, params = []) => (await pool.query(sql, params))[0];
 // Idempotent auto-migration: adds columns the code needs if the live DB was created from an older schema.sql
 export async function ensureSchema() {
   try {
+    const pcols = await q(`SELECT CHARACTER_MAXIMUM_LENGTH len FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'products' AND COLUMN_NAME = 'image_url'`);
+    if (pcols.length && Number(pcols[0].len) < 1000) { await q('ALTER TABLE products MODIFY COLUMN image_url VARCHAR(1000) NULL'); console.log('DB migrated: products.image_url -> VARCHAR(1000)'); }
     const cols = await q(`SELECT COLUMN_NAME name, CHARACTER_MAXIMUM_LENGTH len FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'reviews'`);
     if (!cols.length) return; // fresh DB without tables yet
     const has = (n) => cols.find((c) => c.name === n);

@@ -3,7 +3,7 @@ import { Check, Crown, Gift, Loader2, Minus, Plus, ShoppingBag, Tag, Trash2, Tru
 import { api } from '../api';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
-import { toast } from './ui';
+import { Img, toast } from './ui';
 import OrderConfirmation from './OrderConfirmation';
 import { buildSlotOptions, useClock } from './useClock';
 import { hhmm, imgSrc, inr } from '../utils';
@@ -110,7 +110,7 @@ export default function CartDrawer({ config, products, onRefresh }) {
               <div className="card divide-y divide-slate-100">
                 {items.map(({ product: p, qty }) => (
                   <div key={p.id} className="flex gap-3 p-3">
-                    <img src={imgSrc(p)} alt="" className="h-16 w-16 rounded-xl object-cover" />
+                    <Img src={imgSrc(p)} alt="" className="h-16 w-16 rounded-xl object-cover" />
                     <div className="min-w-0 flex-1">
                       <div className="line-clamp-2 text-[13px] font-semibold leading-snug">{p.name}</div>
                       <div className="mt-0.5 flex items-baseline gap-1.5"><span className="text-sm font-bold">{inr(memberPricing ? p.member_price : p.selling_price)}</span><span className="text-xs text-slate-400 line-through">{inr(p.mrp)}</span>{memberPricing && <span className="chip bg-amber-100 text-amber-800">VIP</span>}</div>
@@ -149,7 +149,7 @@ export default function CartDrawer({ config, products, onRefresh }) {
                   <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
                     {upsell.map((p) => (
                       <div key={p.id} className="card flex w-40 shrink-0 items-center gap-2 p-2">
-                        <img src={imgSrc(p)} alt="" className="h-11 w-11 rounded-lg object-cover" />
+                        <Img src={imgSrc(p)} alt="" className="h-11 w-11 rounded-lg object-cover" />
                         <div className="min-w-0 flex-1"><div className="line-clamp-2 text-[11px] font-semibold leading-tight">{p.name}</div><div className="text-[11px] font-bold text-brand-dark">{inr(memberPricing ? p.member_price : p.selling_price)}</div></div>
                         <button onClick={() => cart.add(p)} className="rounded-lg bg-brand p-1.5 text-white" aria-label="Add"><Plus size={14} /></button>
                       </div>))}

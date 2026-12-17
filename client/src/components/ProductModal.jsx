@@ -3,7 +3,7 @@ import { Bell, CalendarClock, CheckCircle2, Crown, Minus, Plus, ShieldCheck } fr
 import { api } from '../api';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
-import { Modal, Spinner, Stars, StarPicker, toast } from './ui';
+import { Img, Modal, Spinner, Stars, StarPicker, toast } from './ui';
 import { fmtDate, imgSrc, inr, pctOff } from '../utils';
 
 export default function ProductModal({ id, onClose, onOpen, onNotify }) {
@@ -29,7 +29,7 @@ export default function ProductModal({ id, onClose, onOpen, onNotify }) {
         return (
           <div>
             <div className="grid gap-5 sm:grid-cols-2">
-              <div className="overflow-hidden rounded-2xl bg-slate-50"><img src={imgSrc(p)} alt={p.name} className="aspect-square w-full object-cover" /></div>
+              <div className="overflow-hidden rounded-2xl bg-slate-50"><Img src={imgSrc(p)} alt={p.name} className="aspect-square w-full object-cover" /></div>
               <div>
                 <span className="chip bg-brand-50 text-brand-dark">{p.brand}</span>
                 <h3 className="mt-2 text-lg font-bold leading-snug text-slate-900">{p.name}</h3>
@@ -67,7 +67,7 @@ export default function ProductModal({ id, onClose, onOpen, onNotify }) {
                 <div className="no-scrollbar -mx-1 flex gap-3 overflow-x-auto px-1 pb-2">
                   {p.related.map((r) => (
                     <button key={r.id} onClick={() => onOpen(r.id)} className="w-36 shrink-0 rounded-xl border border-slate-100 p-2 text-left transition hover:border-brand">
-                      <img src={imgSrc(r)} alt="" className="aspect-square w-full rounded-lg object-cover" />
+                      <Img src={imgSrc(r)} alt="" className="aspect-square w-full rounded-lg object-cover" />
                       <div className="mt-1.5 line-clamp-2 text-xs font-semibold">{r.name}</div>
                       <div className="text-xs font-bold text-brand-dark">{inr(r.selling_price)}</div>
                     </button>

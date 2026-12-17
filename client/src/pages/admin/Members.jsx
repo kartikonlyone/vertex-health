@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Crown, MessageCircle, Search, UserPlus } from 'lucide-react';
-import { Modal, Spinner, toast } from '../../components/ui';
+import { Modal, Pager, Spinner, toast, usePaged } from '../../components/ui';
 import { customerWa, fmtDate, inr } from '../../utils';
 
 export default function Members({ A }) {
@@ -8,6 +8,7 @@ export default function Members({ A }) {
   const load = () => A.get('/members').then(setRows);
   useEffect(() => { load(); }, []); // eslint-disable-line
   const list = useMemo(() => (rows || []).filter((u) => `${u.name} ${u.phone}`.toLowerCase().includes(q.toLowerCase()) && (f === 'all' || (f === 'active' && u.active) || (f === 'expiring' && u.active && u.days_left <= 7) || (f === 'lapsed' && u.is_member && !u.active) || (f === 'none' && !u.is_member))), [rows, q, f]);
+  const pg = usePaged(list, 15, q + f);
   const expiring = (rows || []).filter((u) => u.active && u.days_left <= 7);
 
   return (
@@ -19,14 +20,14 @@ export default function Members({ A }) {
       {!rows ? <div className="py-16"><Spinner /></div> : (
         <div className="card overflow-x-auto"><table className="w-full min-w-[720px] text-left text-sm">
           <thead className="border-b border-slate-100 bg-slate-50 text-[11px] uppercase text-slate-500"><tr><th className="p-3">Customer</th><th className="p-3">Plan</th><th className="p-3">Expiry</th><th className="p-3 text-right">Orders</th><th className="p-3 text-right">Lifetime value</th><th className="p-3" /></tr></thead>
-          <tbody>{list.map((u) => (
+          <tbody>{pg.items.map((u) => (
             <tr key={u.id} className="border-b border-slate-50"><td className="p-3"><div className="font-semibold">{u.name}</div><div className="text-xs text-slate-500">{u.phone}{u.pincode ? ` · ${u.pincode}` : ''}</div></td>
               <td className="p-3">{u.active ? <span className="chip bg-amber-100 text-amber-800"><Crown size={11} className="mr-1" />{u.membership_plan}</span> : u.is_member ? <span className="chip bg-slate-200 text-slate-600">Lapsed</span> : <span className="text-xs text-slate-400">-</span>}</td>
               <td className="p-3 text-xs">{u.membership_expiry ? fmtDate(u.membership_expiry) : '-'}{u.active && u.days_left <= 7 && <span className="chip ml-1 bg-rose-100 text-rose-700">{u.days_left}d left</span>}</td>
               <td className="p-3 text-right">{u.delivered_orders}</td><td className="p-3 text-right font-semibold">{inr(u.lifetime_value)}</td>
               <td className="p-3"><div className="flex gap-1.5"><a href={customerWa(u.phone, u.active ? `Hi ${u.name}, your Vertex Health VIP plan expires on ${fmtDate(u.membership_expiry)}. Renew from ₹99 to keep wholesale prices!` : `Hi ${u.name}, join Vertex Health VIP from ₹99 and save on every order!`)} target="_blank" rel="noreferrer" className="btn !bg-[#25D366] !px-2.5 !py-1.5 text-xs text-white"><MessageCircle size={14} /></a>
                 <button onClick={() => setAdd({ phone: u.phone, name: u.name, plan: 'Monthly', amount_paid: '' })} className="btn-outline !px-2.5 !py-1.5 text-xs">Renew</button></div></td></tr>))}</tbody></table>
-          {list.length === 0 && <p className="p-8 text-center text-sm text-slate-500">No customers match.</p>}</div>)}
+          {list.length === 0 && <p className="p-8 text-center text-sm text-slate-500">No customers match.</p>}<div className="px-3 pb-3"><Pager {...pg.pager} /></div></div>)}
       {add && <AddMember A={A} init={add} onClose={() => setAdd(null)} onDone={() => { setAdd(null); load(); }} />}
     </div>
   );

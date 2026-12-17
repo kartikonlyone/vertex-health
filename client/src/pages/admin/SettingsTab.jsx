@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
-import { Spinner, toast } from '../../components/ui';
+import { Pager, Spinner, toast, usePaged } from '../../components/ui';
 import { fmtDate, hhmm, inr } from '../../utils';
 
 const Section = ({ title, children, action }) => <section className="card p-4"><div className="mb-3 flex items-center justify-between"><h2 className="text-sm font-bold">{title}</h2>{action}</div>{children}</section>;
@@ -71,13 +71,15 @@ function Coupons({ A }) {
 function Expenses({ A }) {
   const [rows, setRows] = useState(null); const E = { title: '', category: 'Packaging', amount: '', expense_date: new Date().toISOString().slice(0, 10) }; const [n, setN] = useState(E);
   const load = () => A.get('/expenses').then(setRows); useEffect(() => { load(); }, []); // eslint-disable-line
+  const pg = usePaged(rows || [], 8, rows?.length);
   const add = async (e) => { e.preventDefault(); try { await A.post('/expenses', n); setN(E); load(); } catch (er) { toast(er.message, 'err'); } };
   return (
     <Section title="Operational expenses">
       <form onSubmit={add} className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-6"><input className="input col-span-2 sm:col-span-2" required placeholder="What was it for?" value={n.title} onChange={(e) => setN({ ...n, title: e.target.value })} />
         <select className="input sm:col-span-1" value={n.category} onChange={(e) => setN({ ...n, category: e.target.value })}>{['Delivery', 'Packaging', 'Marketing', 'Misc'].map((c) => <option key={c}>{c}</option>)}</select>
         <input type="number" min="1" required className="input sm:col-span-1" placeholder="₹" value={n.amount} onChange={(e) => setN({ ...n, amount: e.target.value })} /><input type="date" className="input sm:col-span-1" value={n.expense_date} onChange={(e) => setN({ ...n, expense_date: e.target.value })} /><button className="btn-primary sm:col-span-1"><Plus size={16} /></button></form>
-      {!rows ? <Spinner /> : <ul className="max-h-64 space-y-1.5 overflow-y-auto">{rows.map((x) => <li key={x.id} className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-sm"><div><span className="font-semibold">{x.title}</span> <span className="chip bg-white text-slate-500">{x.category}</span><div className="text-[11px] text-slate-500">{fmtDate(x.expense_date)}</div></div><div className="flex items-center gap-3"><b>{inr(x.amount)}</b><button onClick={async () => { await A.del(`/expenses/${x.id}`); load(); }} className="text-rose-600"><Trash2 size={14} /></button></div></li>)}</ul>}
+      {!rows ? <Spinner /> : <ul className="space-y-1.5">{pg.items.map((x) => <li key={x.id} className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-sm"><div><span className="font-semibold">{x.title}</span> <span className="chip bg-white text-slate-500">{x.category}</span><div className="text-[11px] text-slate-500">{fmtDate(x.expense_date)}</div></div><div className="flex items-center gap-3"><b>{inr(x.amount)}</b><button onClick={async () => { await A.del(`/expenses/${x.id}`); load(); }} className="text-rose-600"><Trash2 size={14} /></button></div></li>)}</ul>}
+      <Pager {...pg.pager} />
       <p className="mt-2 text-[11px] text-slate-500">"Delivery" expenses are not subtracted again in P&L because the per-order delivery cost is already included in each order's profit.</p>
     </Section>
   );

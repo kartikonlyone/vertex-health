@@ -3,7 +3,7 @@ import { ChevronDown, Crown, FileText, LogOut, RotateCcw, Search, Star } from 'l
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
-import { Modal, Spinner, StarPicker, StatusChip, toast } from './ui';
+import { Modal, Pager, StarPicker, StatusChip, toast, usePaged } from './ui';
 import BillModal from './BillModal';
 import { fmtDate, inr } from '../utils';
 
@@ -27,6 +27,7 @@ export default function AccountModal({ onClose, products, config }) {
   };
 
   const prof = data?.profile;
+  const pgo = usePaged(data?.orders || [], 5, data?.orders?.length);
   return (
     <Modal title="My Account & Bills" onClose={onClose} wide>
       {!data ? (
@@ -43,7 +44,7 @@ export default function AccountModal({ onClose, products, config }) {
             <button onClick={() => { auth.forgetPhone(); setData(null); setPhone(''); }} className="btn !bg-white/15 !px-3 text-white hover:!bg-white/25"><LogOut size={15} />Switch</button>
           </div>
 
-          {data.orders.length === 0 ? <p className="rounded-xl bg-slate-50 p-6 text-center text-sm text-slate-500">No orders yet.</p> : data.orders.map((o) => (
+          {data.orders.length === 0 ? <p className="rounded-xl bg-slate-50 p-6 text-center text-sm text-slate-500">No orders yet.</p> : pgo.items.map((o) => (
             <div key={o.id} className="rounded-2xl border border-slate-100">
               <button onClick={() => setOpen(open === o.id ? null : o.id)} className="flex w-full items-center justify-between gap-3 p-3 text-left">
                 <div><div className="text-sm font-bold">#{o.order_number}</div><div className="text-xs text-slate-500">{fmtDate(o.created_at)} · {o.items.length} item(s)</div></div>
@@ -60,6 +61,7 @@ export default function AccountModal({ onClose, products, config }) {
                   </div>
                 </div>)}
             </div>))}
+          <Pager {...pgo.pager} />
         </div>
       )}
       {bill && <BillModal order={bill} store={config} onClose={() => setBill(null)} />}

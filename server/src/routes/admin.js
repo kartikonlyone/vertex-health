@@ -2,6 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import path from 'path';
 import crypto from 'crypto';
+import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { q, tx } from '../db.js';
 import { adminLogin, requireAdmin } from '../auth.js';
@@ -94,7 +95,11 @@ function productFromBody(req) {
   let hl = b.highlights;
   if (typeof hl === 'string') { const j = parseJSON(hl, null); hl = Array.isArray(j) ? j : hl.split('\n'); }
   p.highlights = JSON.stringify((hl || []).map((x) => clean(x, 160)).filter(Boolean).slice(0, 8));
-  p.image_url = req.file ? `/uploads/${req.file.filename}` : clean(b.image_url, 500) || null;
+  const url = String(b.image_url ?? '').trim();
+  if (url && !/^(https:\/\/|http:\/\/|\/img\/|\/uploads\/)/i.test(url)) throw new HttpError(400, 'Image link must start with https://');
+  if (url.length > 1000) throw new HttpError(400, 'Image link is too long (max 1000 characters)');
+  p.image_url = req.file ? `/uploads/${req.file.filename}` : url || null;
+  p.image_given = req.file ? true : b.image_url !== undefined; // false => leave current image untouched
   return p;
 }
 
@@ -114,9 +119,11 @@ r.put('/products/:id', upload.single('image'), wrap(async (req, res) => {
   const p = productFromBody(req);
   const [old] = await q('SELECT image_url FROM products WHERE id=?', [req.params.id]);
   if (!old) throw new HttpError(404, 'Product not found');
+  const newImage = p.image_given ? p.image_url : old.image_url; // empty link now really removes the image
   await q(
     `UPDATE products SET name=?,brand=?,category=?,image_url=?,highlights=?,mrp=?,cost_price=?,selling_price=?,member_price=?,stock_qty=?,batch_no=?,expiry_date=?,is_active=? WHERE id=?`,
-    [p.name, p.brand, p.category, p.image_url || old.image_url, p.highlights, p.mrp, p.cost_price, p.selling_price, p.member_price, p.stock_qty, p.batch_no, p.expiry_date, p.is_active, req.params.id]);
+    [p.name, p.brand, p.category, newImage, p.highlights, p.mrp, p.cost_price, p.selling_price, p.member_price, p.stock_qty, p.batch_no, p.expiry_date, p.is_active, req.params.id]);
+  if (old.image_url && old.image_url.startsWith('/uploads/') && old.image_url !== newImage) fs.unlink(path.join(uploadDir, path.basename(old.image_url)), () => {});
   res.json({ ok: true });
 }));
 // Quick show/hide switch: touches only is_active (no full-form validation)
@@ -144,12 +151,18 @@ r.get('/orders', wrap(async (req, res) => {
   if (date) { where.push('delivery_date=?'); params.push(date); }
   if (slot && slot !== 'All') { where.push('delivery_slot=?'); params.push(slot); }
   const order = sort === 'landmark' ? 'landmark, pincode, id' : sort === 'pincode' ? 'pincode, landmark, id' : 'id DESC';
-  const orders = await q(`SELECT * FROM orders WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT 500`, params);
+  const paged = !!req.query.page; let total = 0, pages = 1, page = 1, orders;
+  if (paged) {
+    const limit = Math.min(50, Math.max(5, Number(req.query.limit) || 12));
+    [{ c: total }] = await q(`SELECT COUNT(*) c FROM orders WHERE ${where.join(' AND ')}`, params);
+    pages = Math.max(1, Math.ceil(total / limit)); page = Math.min(pages, Math.max(1, Number(req.query.page) || 1));
+    orders = await q(`SELECT * FROM orders WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`, [...params, limit, (page - 1) * limit]);
+  } else orders = await q(`SELECT * FROM orders WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT 500`, params);
   if (orders.length) {
     const its = await q('SELECT * FROM order_items WHERE order_id IN (?)', [orders.map((o) => o.id)]);
     orders.forEach((o) => { o.items = its.filter((i) => i.order_id === o.id); });
   }
-  res.json(orders);
+  res.json(paged ? { items: orders, total, page, pages } : orders);
 }));
 
 r.patch('/orders/:id', wrap(async (req, res) => {

@@ -69,3 +69,39 @@ export const StatusChip = ({ s }) => {
   const c = { Pending: 'bg-amber-100 text-amber-700', Packed: 'bg-sky-100 text-sky-700', 'Out for Delivery': 'bg-indigo-100 text-indigo-700', Delivered: 'bg-emerald-100 text-emerald-700', Cancelled: 'bg-slate-200 text-slate-600', RTO: 'bg-rose-100 text-rose-700' }[s] || 'bg-slate-100';
   return <span className={`chip ${c}`}>{s}</span>;
 };
+
+/* ---------- Image with safe fallback (hotlink-protected / broken links) ---------- */
+export function Img({ src, fallback = '/img/wellness.svg', alt = '', ...rest }) {
+  const [bad, setBad] = useState(false);
+  useEffect(() => setBad(false), [src]);
+  return <img src={bad ? fallback : src} alt={alt} referrerPolicy="no-referrer" onError={() => setBad(true)} {...rest} />;
+}
+
+/* ---------- Pagination ---------- */
+export function usePaged(list, size = 10, resetKey = '') {
+  const [page, setPage] = useState(1);
+  useEffect(() => setPage(1), [resetKey]);
+  const pages = Math.max(1, Math.ceil(list.length / size));
+  const cur = Math.min(page, pages);
+  return { items: list.slice((cur - 1) * size, cur * size), pager: { page: cur, pages, total: list.length, size, onChange: setPage } };
+}
+
+export function Pager({ page, pages, total, size, onChange }) {
+  if (!pages || pages <= 1) return null;
+  const set = new Set([1, pages, page, page - 1, page + 1]);
+  const nums = [...set].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b);
+  const items = []; nums.forEach((n, i) => { if (i && n - nums[i - 1] > 1) items.push('gap' + n); items.push(n); });
+  const from = (page - 1) * size + 1, to = Math.min(total, page * size);
+  const base = 'flex h-9 min-w-9 items-center justify-center rounded-xl px-2 text-sm font-semibold transition';
+  return (
+    <nav className="no-print mt-5 flex flex-col items-center gap-2" aria-label="Pagination">
+      <div className="flex flex-wrap items-center justify-center gap-1.5">
+        <button onClick={() => onChange(page - 1)} disabled={page <= 1} className={`${base} bg-white ring-1 ring-slate-200 hover:ring-brand disabled:opacity-40`}>‹ Prev</button>
+        {items.map((n) => typeof n === 'string' ? <span key={n} className="px-1 text-slate-400">…</span>
+          : <button key={n} onClick={() => onChange(n)} aria-current={n === page ? 'page' : undefined} className={`${base} ${n === page ? 'bg-brand text-white shadow' : 'bg-white ring-1 ring-slate-200 hover:ring-brand'}`}>{n}</button>)}
+        <button onClick={() => onChange(page + 1)} disabled={page >= pages} className={`${base} bg-white ring-1 ring-slate-200 hover:ring-brand disabled:opacity-40`}>Next ›</button>
+      </div>
+      {total != null && size ? <p className="text-xs text-slate-500">Showing {from}-{to} of {total}</p> : null}
+    </nav>
+  );
+}

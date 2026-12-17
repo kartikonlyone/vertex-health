@@ -25,7 +25,7 @@ CREATE TABLE products (
   name VARCHAR(200) NOT NULL,
   brand VARCHAR(100) NOT NULL,
   category ENUM('Skincare','Baby Care','Medical Devices','Ortho & Hygiene','Wellness') NOT NULL,
-  image_url VARCHAR(500) NULL,
+  image_url VARCHAR(1000) NULL,
   gallery_images JSON NULL,
   highlights JSON NULL,
   mrp DECIMAL(10,2) NOT NULL,

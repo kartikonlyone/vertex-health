@@ -5,3 +5,5 @@ ALTER TABLE reviews ADD COLUMN is_admin BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE reviews ADD COLUMN admin_reply VARCHAR(1000) NULL;
 ALTER TABLE reviews ADD COLUMN replied_at DATETIME NULL;
 -- (Membership plan prices 99 / 399 / 999 live in server/src/lib.js, no SQL change needed.)
+-- Longer image links
+ALTER TABLE products MODIFY COLUMN image_url VARCHAR(1000) NULL;

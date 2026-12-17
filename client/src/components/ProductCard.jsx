@@ -1,6 +1,6 @@
 import { Bell, Crown, Minus, Plus } from 'lucide-react';
 import { useCart } from '../context/CartContext';
-import { Stars } from './ui';
+import { Img, Stars } from './ui';
 import { imgSrc, inr, pctOff } from '../utils';
 
 export default function ProductCard({ p, onOpen, onNotify }) {
@@ -12,7 +12,7 @@ export default function ProductCard({ p, onOpen, onNotify }) {
   return (
     <article className="card group flex flex-col overflow-hidden transition hover:-translate-y-0.5 hover:shadow-lg">
       <button onClick={() => onOpen(p)} className="relative block aspect-square overflow-hidden bg-slate-50" aria-label={`View ${p.name}`}>
-        <img src={imgSrc(p)} alt={p.name} loading="lazy" className={`h-full w-full object-cover transition duration-300 group-hover:scale-105 ${out ? 'opacity-50 grayscale' : ''}`} />
+        <Img src={imgSrc(p)} alt={p.name} loading="lazy" className={`h-full w-full object-cover transition duration-300 group-hover:scale-105 ${out ? 'opacity-50 grayscale' : ''}`} />
         {off > 0 && !out && <span className="chip absolute left-2 top-2 bg-emerald-600 text-white shadow">{off}% OFF</span>}
         {low && <span className="chip absolute right-2 top-2 bg-amber-100 text-amber-700">Only {p.stock_qty} left</span>}
         {out && <span className="absolute inset-0 flex items-center justify-center"><span className="chip bg-slate-800 px-3 py-1 text-xs text-white">Out of stock</span></span>}

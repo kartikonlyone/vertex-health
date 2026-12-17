@@ -28,9 +28,22 @@ export function orderWhatsAppText(o) {
   ].filter((x) => x !== null).join('\n');
 }
 
+// Turns common "share" links into direct image links and upgrades http -> https (browsers block http images on https sites)
+export function normalizeImageUrl(raw) {
+  let u = String(raw || '').trim();
+  if (!u || u.startsWith('/')) return u;
+  u = u.replace(/^http:\/\/(?!localhost)/i, 'https://');
+  let m = u.match(/drive\.google\.com\/file\/d\/([\w-]+)/) || u.match(/drive\.google\.com\/(?:open|uc)\?[^#]*id=([\w-]+)/);
+  if (m) return `https://lh3.googleusercontent.com/d/${m[1]}`;
+  m = u.match(/^https:\/\/(?:www\.|m\.)?imgur\.com\/(?!a\/|gallery\/)(\w+)\/?$/i);
+  if (m) return `https://i.imgur.com/${m[1]}.jpg`;
+  if (/^https:\/\/www\.dropbox\.com\//i.test(u)) return u.replace('www.dropbox.com', 'dl.dropboxusercontent.com').replace(/[?&]dl=0/, '');
+  return u;
+}
+
 // Uploaded images live on the API server; on Vercel the API is on another domain (VITE_API_BASE)
 export const imgSrc = (p) => {
-  const u = p?.image_url;
+  const u = normalizeImageUrl(p?.image_url);
   if (!u) return '/img/wellness.svg';
   return u.startsWith('/uploads') ? (import.meta.env.VITE_API_BASE || '') + u : u;
 };

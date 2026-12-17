@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BadgeCheck, Clock, MessageCircle, PackageSearch, ShoppingBag, Truck } from 'lucide-react';
 import { api } from '../api';
 import { CartProvider, useCart } from '../context/CartContext';
@@ -13,7 +13,7 @@ import MemberCheckModal from '../components/MemberCheckModal';
 import AccountModal from '../components/AccountModal';
 import PolicyModal from '../components/Policies';
 import Footer from '../components/Footer';
-import { Toaster } from '../components/ui';
+import { Pager, Toaster } from '../components/ui';
 import { CATEGORIES, inr, waLink } from '../utils';
 
 export default function Storefront() {
@@ -27,13 +27,19 @@ function Shop({ config, refreshConfig }) {
   const cart = useCart();
   const [products, setProducts] = useState(null); const [error, setError] = useState('');
   const [search, setSearch] = useState(''); const [cat, setCat] = useState('All');
+  const [page, setPage] = useState(1); const [meta, setMeta] = useState({ total: 0, pages: 1 });
+  const reqId = useRef(0); const gridRef = useRef(null); const PAGE = 20;
   const [modal, setModal] = useState(null); // {type, ...}
   const [slow, setSlow] = useState(false);
   useEffect(() => { if (products !== null) { setSlow(false); return; } const t = setTimeout(() => setSlow(true), 5000); return () => clearTimeout(t); }, [products]);
 
   const load = useCallback(() => {
-    api.products({ search, category: cat }).then((r) => { setProducts(r); setError(''); }).catch((e) => setError(e.message));
-  }, [search, cat]);
+    const id = ++reqId.current; // ignore out-of-date responses (fast typing)
+    api.products({ search, category: cat, page, limit: PAGE })
+      .then((r) => { if (id !== reqId.current) return; setProducts(r.items); setMeta({ total: r.total, pages: r.pages }); if (r.page !== page) setPage(r.page); setError(''); })
+      .catch((e) => { if (id === reqId.current) setError(e.message); });
+  }, [search, cat, page]);
+  const onSearch = useCallback((v) => { setSearch(v); setPage(1); if (v) setCat('All'); }, []); // searching looks in ALL categories
   useEffect(load, [load]);
 
   // all products (unfiltered) for upsell / reorder
@@ -46,7 +52,7 @@ function Shop({ config, refreshConfig }) {
   return (
     <div className="min-h-screen pb-24 md:pb-0">
       <AnnouncementBar config={config} />
-      <Navbar onSearch={setSearch} onMember={() => setModal({ type: 'member' })} onAccount={() => setModal({ type: 'account' })} />
+      <Navbar onSearch={onSearch} onMember={() => setModal({ type: 'member' })} onAccount={() => setModal({ type: 'account' })} />
 
       <main className="mx-auto max-w-7xl space-y-6 px-4 py-5">
         <VipBanner config={config} onCheck={() => setModal({ type: 'member' })} />
@@ -58,9 +64,11 @@ function Shop({ config, refreshConfig }) {
 
         <div className="no-scrollbar sticky top-[108px] z-30 -mx-4 flex gap-2 overflow-x-auto bg-slate-50/95 px-4 py-2 backdrop-blur md:top-[62px]">
           {['All', ...CATEGORIES].map((c) => (
-            <button key={c} onClick={() => setCat(c)} className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition ${cat === c ? 'bg-brand text-white shadow' : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:ring-brand'}`}>{c}</button>))}
+            <button key={c} onClick={() => { setCat(c); setPage(1); }} className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition ${cat === c ? 'bg-brand text-white shadow' : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:ring-brand'}`}>{c}</button>))}
         </div>
 
+        <div ref={gridRef} className="scroll-mt-32" />
+        {search && products && <p className="text-sm text-slate-600">{meta.total} result{meta.total === 1 ? '' : 's'} for “{search}”</p>}
         {error ? <div className="card p-10 text-center text-sm text-rose-600">{error} <button onClick={load} className="ml-2 underline">Retry</button></div>
           : products === null ? <Skeletons slow={slow} />
           : products.length === 0 ? (
@@ -69,6 +77,8 @@ function Shop({ config, refreshConfig }) {
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5">
               {products.map((p) => <ProductCard key={p.id} p={p} onOpen={(x) => setModal({ type: 'product', id: x.id })} onNotify={(x) => setModal({ type: 'notify', product: x })} />)}
             </div>)}
+
+        {products && products.length > 0 && <Pager page={page} pages={meta.pages} total={meta.total} size={PAGE} onChange={(n) => { setPage(n); gridRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }} />}
       </main>
 
       <Footer config={config} onPolicy={(id) => setModal({ type: 'policy', id })} />

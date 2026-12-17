@@ -52,15 +52,26 @@ r.get('/store-config', wrap(async (_req, res) => {
 }));
 
 /* ---------- Products ---------- */
+const esc = (s) => s.replace(/[\\%_]/g, (m) => '\\' + m);
 r.get('/products', wrap(async (req, res) => {
   const { search, category } = req.query;
   const where = ['p.is_active = 1']; const params = [];
-  if (search) { where.push('(p.name LIKE ? OR p.brand LIKE ?)'); const k = `%${clean(search, 60)}%`; params.push(k, k); }
+  // every word must match name / brand / category / highlights (any order), so "cetaphil cleanser" or "bp monitor" work
+  const tokens = clean(search || '', 80).toLowerCase().split(' ').filter((t) => /[a-z0-9\u0900-\u097f]/i.test(t)).slice(0, 6);
+  for (const t of tokens) {
+    const k = `%${esc(t)}%`;
+    where.push('(p.name LIKE ? OR p.brand LIKE ? OR p.category LIKE ? OR CAST(p.highlights AS CHAR) LIKE ?)'); params.push(k, k, k, k);
+  }
   if (category && category !== 'All') { where.push('p.category = ?'); params.push(String(category)); }
-  const rows = await q(
-    `SELECT ${PUBLIC_COLS}, rv.avg_rating, rv.review_count FROM products p ${withRating}
-     WHERE ${where.join(' AND ')} ORDER BY (p.stock_qty > 0) DESC, p.category, p.name`, params);
-  res.json(rows.map(shapeProduct));
+  const base = `FROM products p ${withRating} WHERE ${where.join(' AND ')}`;
+  const sel = `SELECT ${PUBLIC_COLS}, rv.avg_rating, rv.review_count ${base} ORDER BY (p.stock_qty > 0) DESC, p.category, p.name`;
+  if (!req.query.page) return res.json((await q(sel, params)).map(shapeProduct)); // no page param = full list (cart upsell / reorder)
+  const limit = Math.min(60, Math.max(4, Number(req.query.limit) || 20));
+  const [{ c }] = await q(`SELECT COUNT(*) c FROM products p WHERE ${where.join(' AND ')}`, params);
+  const pages = Math.max(1, Math.ceil(c / limit));
+  const page = Math.min(pages, Math.max(1, Number(req.query.page) || 1));
+  const rows = await q(`${sel} LIMIT ? OFFSET ?`, [...params, limit, (page - 1) * limit]);
+  res.json({ items: rows.map(shapeProduct), total: c, page, pages, limit });
 }));
 
 r.get('/products/:id', wrap(async (req, res) => {
