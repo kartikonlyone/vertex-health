@@ -92,3 +92,9 @@ Use pm2 + nginx + HTTPS (Let's Encrypt). PWA install needs HTTPS.
 **Render env:** `CORS_ORIGIN=https://<your-site>.vercel.app`.
 **Keep backend awake:** UptimeRobot HTTP monitor on `https://<your-render-app>.onrender.com/health` every 5 min.
 **Uploads on Render:** the free disk is wiped on every deploy/restart, so use the *Image URL* field (Cloudinary / Imgur / ImageKit) for product photos instead of file upload.
+
+## Update notes (search, pagination, forms)
+- Homepage: 12 products per page with page numbers (server-side). Search is typo-tolerant, ignores punctuation/case, understands synonyms (e.g. "blood pressure" finds BP monitors) and shows similar products when nothing matches every word.
+- Admin lists are paginated (Inventory 12, Orders 12, Members 15, Expenses 8, Reviews 6).
+- Fixed: typing in admin price fields no longer loses focus after one digit (inline component remount). Fixed: Orders filter crash.
+- Images: https links, Google Drive / Imgur / Dropbox share links, remove-image button, fallback picture for broken links.

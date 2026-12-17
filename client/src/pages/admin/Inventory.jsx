@@ -79,7 +79,8 @@ function ProductForm({ A, initial, onClose, onSaved }) {
     try { const body = toForm({ ...p, image_url: normalizeImageUrl(p.image_url) }); if (p.id) await A.putForm(`/products/${p.id}`, body); else await A.postForm('/products', body); toast('Product saved'); onSaved(); }
     catch (err) { toast(err.message, 'err'); } finally { setBusy(false); }
   };
-  const Num = ({ k, l }) => <div><label className="label">{l}</label><input className="input" type="number" min="0" step="0.01" required value={p[k]} onChange={set(k)} /></div>;
+  // plain function (NOT a component): a component defined inside render remounts on every keystroke and steals focus
+  const num = (k, l) => <div key={k}><label className="label">{l}</label><input className="input" type="number" inputMode="decimal" min="0" step="0.01" required value={p[k]} onChange={set(k)} /></div>;
   return (
     <Modal title={p.id ? 'Edit product' : 'Add product'} onClose={onClose} wide>
       <form onSubmit={submit} className="space-y-3">
@@ -93,9 +94,9 @@ function ProductForm({ A, initial, onClose, onSaved }) {
               {(p.image_url || p.file) && <button type="button" onClick={() => { setP({ ...p, image_url: '', file: null }); setFk(fk + 1); }} className="mt-1 text-xs font-semibold text-rose-600 hover:underline">Remove image</button>}</div>
           </div>
           <p className="mt-1 text-[11px] text-slate-500">Use a direct image link (ends with .jpg/.png/.webp). Google Drive, Imgur and Dropbox share links are converted automatically. Leave empty for the default picture.</p></div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4"><Num k="mrp" l="MRP ₹" /><Num k="cost_price" l="Cost price ₹ (hidden)" /><Num k="selling_price" l="Selling price ₹" /><Num k="member_price" l="VIP member price ₹" /></div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{num('mrp', 'MRP ₹')}{num('cost_price', 'Cost price ₹ (hidden)')}{num('selling_price', 'Selling price ₹')}{num('member_price', 'VIP member price ₹')}</div>
         {p.selling_price !== '' && p.cost_price !== '' && <p className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${margin > 0 && vipMargin > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>Margin: {inr(margin)} regular · {inr(vipMargin)} at VIP price{vipMargin <= 0 ? ' — you lose money on VIP orders!' : ''}</p>}
-        <div className="grid grid-cols-3 gap-3"><Num k="stock_qty" l="Stock qty" /><div><label className="label">Batch no.</label><input className="input" value={p.batch_no || ''} onChange={set('batch_no')} /></div><div><label className="label">Expiry date</label><input type="date" className="input" value={p.expiry_date || ''} onChange={set('expiry_date')} /></div></div>
+        <div className="grid grid-cols-3 gap-3">{num('stock_qty', 'Stock qty')}<div><label className="label">Batch no.</label><input className="input" value={p.batch_no || ''} onChange={set('batch_no')} /></div><div><label className="label">Expiry date</label><input type="date" className="input" value={p.expiry_date || ''} onChange={set('expiry_date')} /></div></div>
         <div><label className="label">Highlights (one per line)</label><textarea className="input" rows={3} value={p.highlights} onChange={set('highlights')} /></div>
         <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" className="h-4 w-4 accent-teal-600" checked={!!p.is_active} onChange={(e) => setP({ ...p, is_active: e.target.checked })} />Visible on store</label>
         <button disabled={busy} className="btn-primary w-full">{busy ? 'Saving…' : 'Save product'}</button>

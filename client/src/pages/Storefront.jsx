@@ -28,7 +28,7 @@ function Shop({ config, refreshConfig }) {
   const [products, setProducts] = useState(null); const [error, setError] = useState('');
   const [search, setSearch] = useState(''); const [cat, setCat] = useState('All');
   const [page, setPage] = useState(1); const [meta, setMeta] = useState({ total: 0, pages: 1 });
-  const reqId = useRef(0); const gridRef = useRef(null); const PAGE = 20;
+  const reqId = useRef(0); const gridRef = useRef(null); const PAGE = 12;
   const [modal, setModal] = useState(null); // {type, ...}
   const [slow, setSlow] = useState(false);
   useEffect(() => { if (products !== null) { setSlow(false); return; } const t = setTimeout(() => setSlow(true), 5000); return () => clearTimeout(t); }, [products]);
@@ -36,7 +36,14 @@ function Shop({ config, refreshConfig }) {
   const load = useCallback(() => {
     const id = ++reqId.current; // ignore out-of-date responses (fast typing)
     api.products({ search, category: cat, page, limit: PAGE })
-      .then((r) => { if (id !== reqId.current) return; setProducts(r.items); setMeta({ total: r.total, pages: r.pages }); if (r.page !== page) setPage(r.page); setError(''); })
+      .then((r) => {
+        if (id !== reqId.current) return;
+        if (Array.isArray(r)) { // older backend without paging: paginate here
+          const pages = Math.max(1, Math.ceil(r.length / PAGE)); const cur = Math.min(page, pages);
+          setProducts(r.slice((cur - 1) * PAGE, cur * PAGE)); setMeta({ total: r.length, pages }); if (cur !== page) setPage(cur);
+        } else { setProducts(r.items); setMeta({ total: r.total, pages: r.pages, partial: !!r.partial }); if (r.page !== page) setPage(r.page); }
+        setError('');
+      })
       .catch((e) => { if (id === reqId.current) setError(e.message); });
   }, [search, cat, page]);
   const onSearch = useCallback((v) => { setSearch(v); setPage(1); if (v) setCat('All'); }, []); // searching looks in ALL categories
@@ -68,17 +75,21 @@ function Shop({ config, refreshConfig }) {
         </div>
 
         <div ref={gridRef} className="scroll-mt-32" />
-        {search && products && <p className="text-sm text-slate-600">{meta.total} result{meta.total === 1 ? '' : 's'} for “{search}”</p>}
+        {search && products && (meta.partial
+          ? <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">No exact match for “{search}”. Showing similar products.</p>
+          : <p className="text-sm text-slate-600">{meta.total} result{meta.total === 1 ? '' : 's'} for “{search}”</p>)}
         {error ? <div className="card p-10 text-center text-sm text-rose-600">{error} <button onClick={load} className="ml-2 underline">Retry</button></div>
           : products === null ? <Skeletons slow={slow} />
           : products.length === 0 ? (
-            <div className="card flex flex-col items-center p-12 text-center"><PackageSearch size={40} className="text-slate-300" /><p className="mt-3 font-bold">No products found</p><p className="text-sm text-slate-500">Try a different search or category.</p></div>
+            <div className="card flex flex-col items-center p-12 text-center"><PackageSearch size={40} className="text-slate-300" /><p className="mt-3 font-bold">No products found</p><p className="text-sm text-slate-500">Try fewer words (for example just the brand name) or pick another category.</p></div>
           ) : (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5">
               {products.map((p) => <ProductCard key={p.id} p={p} onOpen={(x) => setModal({ type: 'product', id: x.id })} onNotify={(x) => setModal({ type: 'notify', product: x })} />)}
             </div>)}
 
-        {products && products.length > 0 && <Pager page={page} pages={meta.pages} total={meta.total} size={PAGE} onChange={(n) => { setPage(n); gridRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }} />}
+        {products && products.length > 0 && (meta.pages > 1
+          ? <Pager page={page} pages={meta.pages} total={meta.total} size={PAGE} onChange={(n) => { setPage(n); gridRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }} />
+          : <p className="text-center text-xs text-slate-500">Showing all {meta.total} product{meta.total === 1 ? '' : 's'}</p>)}
       </main>
 
       <Footer config={config} onPolicy={(id) => setModal({ type: 'policy', id })} />

@@ -20,7 +20,7 @@ export default function Orders({ A }) {
   const [slip, setSlip] = useState(null);
   const [costFor, setCostFor] = useState(null); // {o, status}
   const [page, setPage] = useState(1); const [meta, setMeta] = useState({ total: 0, pages: 1 }); const SIZE = 12;
-  const setFilter = (v) => { setPage(1); setFilter(v); };
+  const setFilter = (v) => { setPage(1); setF(v); };
 
   const load = () => {
     const p = new URLSearchParams(); if (f.date) p.set('date', f.date); if (f.slot !== 'All') p.set('slot', f.slot); if (f.status !== 'All') p.set('status', f.status); if (group) p.set('sort', 'landmark'); p.set('page', page); p.set('limit', SIZE);
@@ -48,8 +48,8 @@ export default function Orders({ A }) {
     const m = new Map(); rows.forEach((o) => { const k = `${o.landmark || 'No landmark'} · ${o.pincode}`; m.set(k, [...(m.get(k) || []), o]); }); return [...m.entries()];
   }, [rows, group]);
 
-  const Card = ({ o }) => (
-    <div className="card p-4">
+  const renderCard = (o) => (
+    <div key={o.id} className="card p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div><div className="flex items-center gap-2"><b>#{o.order_number}</b><StatusChip s={o.order_status} />{o.membership_plan && <span className="chip bg-amber-100 text-amber-800">+VIP {o.membership_plan}</span>}</div>
           <div className="mt-0.5 text-sm font-semibold">{o.customer_name} · {o.customer_phone}</div>
@@ -79,8 +79,8 @@ export default function Orders({ A }) {
         {(f.date || f.slot !== 'All' || f.status !== 'All') && <button onClick={() => setFilter({ date: '', slot: 'All', status: 'All' })} className="btn-ghost !py-2 text-xs">Clear</button>}
       </div>
       {!rows ? <div className="py-16"><Spinner /></div> : rows.length === 0 ? <div className="card p-10 text-center text-sm text-slate-500">No orders match these filters.</div>
-        : groups ? groups.map(([k, list]) => <div key={k}><h3 className="mb-2 mt-4 flex items-center gap-2 text-sm font-bold text-brand-dark"><MapPin size={15} />{k} <span className="chip bg-brand-50">{list.length} order{list.length > 1 ? 's' : ''}</span></h3><div className="grid gap-3 lg:grid-cols-2">{list.map((o) => <Card key={o.id} o={o} />)}</div></div>)
-        : <div className="grid gap-3 lg:grid-cols-2">{rows.map((o) => <Card key={o.id} o={o} />)}</div>}
+        : groups ? groups.map(([k, list]) => <div key={k}><h3 className="mb-2 mt-4 flex items-center gap-2 text-sm font-bold text-brand-dark"><MapPin size={15} />{k} <span className="chip bg-brand-50">{list.length} order{list.length > 1 ? 's' : ''}</span></h3><div className="grid gap-3 lg:grid-cols-2">{list.map(renderCard)}</div></div>)
+        : <div className="grid gap-3 lg:grid-cols-2">{rows.map(renderCard)}</div>}
       <Pager page={page} pages={meta.pages} total={meta.total} size={SIZE} onChange={setPage} />
       {costFor && <CostModal data={costFor} onClose={() => setCostFor(null)} onSave={(v) => { send(costFor.o, costFor.status, v); setCostFor(null); }} />}
       {slip && <BillModal order={slip} mode="slip" store={store} onClose={() => setSlip(null)} />}

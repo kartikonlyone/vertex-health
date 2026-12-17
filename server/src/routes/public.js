@@ -52,26 +52,81 @@ r.get('/store-config', wrap(async (_req, res) => {
 }));
 
 /* ---------- Products ---------- */
-const esc = (s) => s.replace(/[\\%_]/g, (m) => '\\' + m);
+/* ---------- Smart search ----------
+   Works on any DB collation: lower-case, accents & punctuation removed, every word must match
+   (name / brand / category / highlights), small spelling mistakes tolerated ("ceteaphil", "pamper", "glucometr"). */
+const norm = (s) => String(s ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9\u0900-\u097f]+/g, ' ').trim();
+function editDistance(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]; let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (cur[j] < rowMin) rowMin = cur[j];
+    }
+    if (rowMin > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+// words people use for the same thing (Hinglish/English). A token also matches if one of its "cousins" matches.
+const SYN_GROUPS = [
+  ['bp', 'blood', 'pressure', 'bpmonitor', 'sphygmomanometer'], ['sugar', 'glucose', 'glucometer', 'gluco', 'diabetes', 'diabetic'],
+  ['fever', 'thermometer', 'temperature'], ['sunscreen', 'sunblock', 'spf', 'sun'], ['nappy', 'nappies', 'diaper', 'diapers', 'pamper', 'pampers'],
+  ['sanitary', 'pad', 'pads', 'napkin', 'period'], ['moisturizer', 'moisturiser', 'cream', 'lotion', 'hydrating'], ['face', 'facewash', 'cleanser', 'wash'],
+  ['vitamin', 'vit', 'vitc'], ['baby', 'infant', 'newborn', 'kids', 'kid'], ['knee', 'ortho', 'support', 'brace', 'belt'], ['ashwagandha', 'ashvagandha', 'immunity', 'stress'],
+];
+const cousins = (t) => { const out = new Set(); SYN_GROUPS.forEach((g) => { if (g.includes(t)) g.forEach((x) => x !== t && out.add(x)); }); return [...out]; };
+function directScore(t, hay) {
+  if (t.length <= 2) return hay.words.some((w) => w === t || (t.length === 2 && w.startsWith(t))) ? 2 : 0; // 1-2 letter words must match whole words (else "c" matches everything)
+  const stem = t.length > 3 && t.endsWith('s') ? t.slice(0, -1) : t;
+  if (hay.text.includes(t) || hay.text.includes(stem)) return hay.nameText.includes(stem) ? 4 : 2;
+  if (t.length >= 3 && hay.compact.includes(t)) return 2;               // "spf50" vs "SPF 50", "mamypoko" vs "Mamy Poko"
+  if (t.length >= 4) {
+    const max = t.length >= 6 ? 2 : 1;                                  // typos: "ceteaphil", "cetafil", "glucometr"
+    for (const w of hay.words) if (editDistance(t, w, max) <= max || editDistance(t, w.slice(0, t.length), 1) <= 1) return 1;
+  }
+  return 0;
+}
+function tokenScore(t, hay) {
+  const d = directScore(t, hay);
+  if (d) return d;
+  for (const c of cousins(t)) if (directScore(c, hay)) return 1;
+  return 0;
+}
+const searchProducts = (list, search) => {
+  const tokens = norm(search).split(' ').filter(Boolean).slice(0, 6);
+  if (!tokens.length) return { list, partial: false };
+  const exact = [], some = [];
+  for (const p of list) {
+    const nameText = norm(`${p.name} ${p.brand}`);
+    const text = norm(`${p.name} ${p.brand} ${p.category} ${(parseJSON(p.highlights, []) || []).join(' ')}`);
+    const hay = { nameText, text, compact: text.replace(/ /g, ''), words: text.split(' ') };
+    let score = 0, matched = 0;
+    for (const t of tokens) { const sc = tokenScore(t, hay); if (sc) { matched++; score += sc; } }
+    if (!matched) continue;
+    if (nameText.startsWith(tokens[0])) score += 3;
+    (matched === tokens.length ? exact : some).push({ p, score, matched });
+  }
+  const rank = (a, b) => b.matched - a.matched || b.score - a.score || (b.p.stock_qty > 0) - (a.p.stock_qty > 0) || a.p.name.localeCompare(b.p.name);
+  if (exact.length || tokens.length === 1) return { list: exact.sort(rank).map((x) => x.p), partial: false };
+  return { list: some.sort(rank).map((x) => x.p), partial: some.length > 0 }; // nothing contains every word: show the closest products
+};
+
 r.get('/products', wrap(async (req, res) => {
   const { search, category } = req.query;
   const where = ['p.is_active = 1']; const params = [];
-  // every word must match name / brand / category / highlights (any order), so "cetaphil cleanser" or "bp monitor" work
-  const tokens = clean(search || '', 80).toLowerCase().split(' ').filter((t) => /[a-z0-9\u0900-\u097f]/i.test(t)).slice(0, 6);
-  for (const t of tokens) {
-    const k = `%${esc(t)}%`;
-    where.push('(p.name LIKE ? OR p.brand LIKE ? OR p.category LIKE ? OR CAST(p.highlights AS CHAR) LIKE ?)'); params.push(k, k, k, k);
-  }
   if (category && category !== 'All') { where.push('p.category = ?'); params.push(String(category)); }
-  const base = `FROM products p ${withRating} WHERE ${where.join(' AND ')}`;
-  const sel = `SELECT ${PUBLIC_COLS}, rv.avg_rating, rv.review_count ${base} ORDER BY (p.stock_qty > 0) DESC, p.category, p.name`;
-  if (!req.query.page) return res.json((await q(sel, params)).map(shapeProduct)); // no page param = full list (cart upsell / reorder)
-  const limit = Math.min(60, Math.max(4, Number(req.query.limit) || 20));
-  const [{ c }] = await q(`SELECT COUNT(*) c FROM products p WHERE ${where.join(' AND ')}`, params);
-  const pages = Math.max(1, Math.ceil(c / limit));
+  let list = await q(`SELECT ${PUBLIC_COLS}, rv.avg_rating, rv.review_count FROM products p ${withRating} WHERE ${where.join(' AND ')}`, params);
+  let partial = false;
+  if (clean(search || '', 80)) ({ list, partial } = searchProducts(list, search));
+  else list.sort((a, b) => (b.stock_qty > 0) - (a.stock_qty > 0) || a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+  if (!req.query.page) return res.json(list.map(shapeProduct)); // no page param = full list (cart upsell / reorder)
+  const limit = Math.min(60, Math.max(4, Number(req.query.limit) || 12));
+  const total = list.length, pages = Math.max(1, Math.ceil(total / limit));
   const page = Math.min(pages, Math.max(1, Number(req.query.page) || 1));
-  const rows = await q(`${sel} LIMIT ? OFFSET ?`, [...params, limit, (page - 1) * limit]);
-  res.json({ items: rows.map(shapeProduct), total: c, page, pages, limit });
+  res.json({ items: list.slice((page - 1) * limit, page * limit).map(shapeProduct), total, page, pages, limit, partial });
 }));
 
 r.get('/products/:id', wrap(async (req, res) => {
