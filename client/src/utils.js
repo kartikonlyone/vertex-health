@@ -18,13 +18,14 @@ export function orderWhatsAppText(o) {
   return [
     `*New Order ${o.order_number}* - Vertex Health`,
     '', ...lines, '',
-    o.membership_plan ? `VIP ${o.membership_plan} Pass: ${inr(o.membership_fee)}` : null,
+    o.membership_plan ? `${o.membership_plan} (VIP pass): ${inr(o.membership_fee)}` : null,
     o.discount_amount > 0 ? `Discount: -${inr(o.discount_amount)}` : null,
     `Delivery: ${o.delivery_fee ? inr(o.delivery_fee) : 'FREE'}`,
     `*Total (${o.payment_mode}): ${inr(o.total_payable)}*`, '',
     `Name: ${o.customer_name}`, `Phone: ${o.customer_phone}`,
     `Address: ${o.delivery_address}${o.landmark ? ', ' + o.landmark : ''} - ${o.pincode}`,
     `Delivery: ${fmtDate(o.delivery_date)}, ${o.delivery_slot}`,
+    o.bill_token ? `Bill: ${window.location.origin}/bill/${o.order_number}/${o.bill_token}` : null,
   ].filter((x) => x !== null).join('\n');
 }
 
@@ -45,7 +46,10 @@ export function normalizeImageUrl(raw) {
 export const imgSrc = (p) => {
   const u = normalizeImageUrl(p?.image_url);
   if (!u) return '/img/wellness.svg';
-  return u.startsWith('/uploads') ? (import.meta.env.VITE_API_BASE || '') + u : u;
+  if (u.startsWith('/uploads')) return (import.meta.env.VITE_API_BASE || '') + u;
+  // Cloudinary: ask for an auto-compressed, resized copy
+  if (u.includes('res.cloudinary.com') && u.includes('/image/upload/') && !/\/upload\/[a-z]_/.test(u)) return u.replace('/image/upload/', '/image/upload/f_auto,q_auto,w_700/');
+  return u;
 };
 
 // "HH:MM:SS" cutoff vs current server time
@@ -54,3 +58,17 @@ export const hhmm = (t) => {
   const [h, m] = t.split(':').map(Number);
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
 };
+
+// ---------- orders / payments ----------
+export const effQty = (it) => (it.item_status === 'Rejected' ? 0 : Number(it.delivered_qty ?? it.qty));
+export const collected = (o) => Number(o.cash_amount || 0) + Number(o.upi_amount || 0);
+// money still to be collected from the customer (drives the UPI QR amount)
+export const amountDue = (o) => {
+  if (!o || ['Cancelled', 'RTO'].includes(o.order_status) || ['Paid', 'Refunded'].includes(o.payment_status)) return 0;
+  return Math.max(0, Math.round((Number(o.total_payable) - collected(o)) * 100) / 100);
+};
+export const upiLink = ({ upi, name, amount, order }) =>
+  `upi://pay?pa=${upi}&pn=${encodeURIComponent(name || 'Vertex Health')}&am=${Number(amount).toFixed(2)}&cu=INR&tn=${encodeURIComponent('Order ' + order)}`;
+export const billLink = (o) => `${window.location.origin}/bill/${o.order_number}/${o.bill_token}`;
+export const planDuration = (days) => (days % 365 === 0 ? `${days / 365} year${days / 365 > 1 ? 's' : ''}` : days % 30 === 0 ? `${days / 30} month${days / 30 > 1 ? 's' : ''}` : `${days} days`);
+export const newKey = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => ((Math.random() * 16) | 0).toString(16)));

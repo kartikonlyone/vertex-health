@@ -103,7 +103,7 @@ function Shop({ config, refreshConfig }) {
       {config && <a href={waLink(config.whatsapp_number, 'Hi Vertex Health, I need help with my order.')} target="_blank" rel="noreferrer" aria-label="WhatsApp support" className={`no-print fixed right-4 z-30 rounded-full bg-[#25D366] p-3.5 text-white shadow-xl transition hover:scale-105 ${cart.totals.count > 0 ? 'bottom-24 md:bottom-5' : 'bottom-5'}`}><MessageCircle size={24} /></a>}
 
       <CartDrawer config={config} products={all} onRefresh={refresh} />
-      {modal?.type === 'product' && <ProductModal id={modal.id} onClose={close} onOpen={(id) => setModal({ type: 'product', id })} onNotify={(p) => setModal({ type: 'notify', product: p })} />}
+      {modal?.type === 'product' && <ProductModal id={modal.id} onClose={close} onOpen={(id) => setModal({ type: 'product', id })} onNotify={(p) => setModal({ type: 'notify', product: p })} onSignIn={() => setModal({ type: 'account' })} />}
       {modal?.type === 'notify' && <NotifyModal product={modal.product} onClose={close} />}
       {modal?.type === 'member' && <MemberCheckModal onClose={close} onJoin={() => { close(); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />}
       {modal?.type === 'account' && <AccountModal onClose={close} products={all} config={config} />}

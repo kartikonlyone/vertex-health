@@ -72,6 +72,8 @@ function toForm(p) {
 
 function ProductForm({ A, initial, onClose, onSaved }) {
   const [p, setP] = useState({ ...initial }); const [busy, setBusy] = useState(false); const [fk, setFk] = useState(0);
+  const [storage, setStorage] = useState(null);
+  useEffect(() => { A.get('/storage').then(setStorage).catch(() => {}); }, []); // eslint-disable-line
   const set = (k) => (e) => setP({ ...p, [k]: e.target.value });
   const margin = Number(p.selling_price) - Number(p.cost_price), vipMargin = Number(p.member_price) - Number(p.cost_price);
   const submit = async (e) => {
@@ -86,13 +88,15 @@ function ProductForm({ A, initial, onClose, onSaved }) {
       <form onSubmit={submit} className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-2"><div><label className="label">Name</label><input className="input" required value={p.name} onChange={set('name')} /></div><div><label className="label">Brand</label><input className="input" required value={p.brand} onChange={set('brand')} /></div></div>
         <div className="grid gap-3 sm:grid-cols-2"><div><label className="label">Category</label><select className="input" value={p.category} onChange={set('category')}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></div>
-          <div><label className="label">Image (upload or URL)</label><input type="file" accept="image/png,image/jpeg,image/webp" className="input !p-1.5 text-xs" key={fk} onChange={(e) => setP({ ...p, file: e.target.files[0] })} /></div></div>
+          <div><label className="label">Upload image</label><input type="file" accept="image/png,image/jpeg,image/webp" className="input !p-1.5 text-xs" key={fk} onChange={(e) => setP({ ...p, file: e.target.files[0] })} /></div></div>
         <div><label className="label">Image link (optional)</label>
           <div className="flex items-center gap-3">
             <Img src={imgSrc({ image_url: p.file ? '' : p.image_url })} className="h-16 w-16 shrink-0 rounded-xl border border-slate-200 object-cover" alt="Preview" />
             <div className="flex-1"><input className="input" value={p.image_url || ''} onChange={set('image_url')} placeholder="https://… direct image link" />
               {(p.image_url || p.file) && <button type="button" onClick={() => { setP({ ...p, image_url: '', file: null }); setFk(fk + 1); }} className="mt-1 text-xs font-semibold text-rose-600 hover:underline">Remove image</button>}</div>
           </div>
+          {storage && !storage.permanent && <p className="mt-1 rounded-lg bg-amber-50 p-2 text-[11px] text-amber-800">Uploaded photos are saved on this server's disk, which free hosting (Render) erases on every restart or deploy. Use an image link instead, or set the CLOUDINARY_* variables on the server for permanent storage.</p>}
+          {storage?.permanent && <p className="mt-1 text-[11px] text-emerald-700">Uploads are stored permanently on {storage.provider}.</p>}
           <p className="mt-1 text-[11px] text-slate-500">Use a direct image link (ends with .jpg/.png/.webp). Google Drive, Imgur and Dropbox share links are converted automatically. Leave empty for the default picture.</p></div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{num('mrp', 'MRP ₹')}{num('cost_price', 'Cost price ₹ (hidden)')}{num('selling_price', 'Selling price ₹')}{num('member_price', 'VIP member price ₹')}</div>
         {p.selling_price !== '' && p.cost_price !== '' && <p className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${margin > 0 && vipMargin > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>Margin: {inr(margin)} regular · {inr(vipMargin)} at VIP price{vipMargin <= 0 ? ' — you lose money on VIP orders!' : ''}</p>}

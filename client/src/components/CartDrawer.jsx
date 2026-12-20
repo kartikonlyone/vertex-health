@@ -1,33 +1,41 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Check, Crown, Gift, Loader2, Minus, Plus, ShoppingBag, Tag, Trash2, Truck, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Check, Crown, Gift, Loader2, Minus, Plus, ShoppingBag, Tag, Trash2, Truck, X } from 'lucide-react';
 import { api } from '../api';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { Img, toast } from './ui';
 import OrderConfirmation from './OrderConfirmation';
 import { buildSlotOptions, useClock } from './useClock';
-import { hhmm, imgSrc, inr } from '../utils';
+import { hhmm, imgSrc, inr, newKey, planDuration } from '../utils';
 
 export default function CartDrawer({ config, products, onRefresh }) {
   const cart = useCart();
   const { items, open, setOpen, totals, setQty, plan, setPlan, planInfo, memberPricing, deliveryFee, freeMin } = cart;
   const auth = useAuth();
   const clock = useClock(config);
-  const slots = useMemo(() => buildSlotOptions(config, clock), [config, clock.time]); // eslint-disable-line
+  const slots = useMemo(() => {
+    const all = buildSlotOptions(config, clock);
+    // "Next Slot only" mode: customers can only pick the very next slot
+    if (config?.store_status === 'NextSlot' && config.next_slot) return all.filter((s) => s.date === config.next_slot.date && s.slot.id === config.next_slot.slot_id);
+    return all;
+  }, [config, clock.time]); // eslint-disable-line
   const [form, setForm] = useState({ name: '', phone: auth.phone || '', pincode: '', address: '', landmark: '', payment: 'COD' });
   const [slotKey, setSlotKey] = useState('');
   const [code, setCode] = useState(''); const [coupon, setCoupon] = useState(null); const [cBusy, setCBusy] = useState(false);
   const [busy, setBusy] = useState(false); const [done, setDone] = useState(null);
+  const lock = useRef(false);            // blocks a second click before React re-renders
+  const idemKey = useRef(newKey());      // same checkout attempt => same key => server never creates a second order
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
   useEffect(() => { document.body.style.overflow = open ? 'hidden' : ''; return () => { document.body.style.overflow = ''; }; }, [open]);
 
-  // prefill from returning customer + verify VIP when a full phone is typed
+  // signed-in customers: prefill the saved details
   useEffect(() => {
-    if (form.phone.length !== 10) return;
-    auth.verify(form.phone).catch(() => {});
-    if (!form.name) api.customer(form.phone).then((r) => { if (r.profile) setForm((f) => ({ ...f, name: f.name || r.profile.name, address: f.address || r.profile.address || '', landmark: f.landmark || r.profile.landmark || '', pincode: f.pincode || r.profile.pincode || '' })); }).catch(() => {});
-  }, [form.phone]); // eslint-disable-line
+    const u = auth.user; if (!u) return;
+    setForm((f) => ({ ...f, name: f.name || u.name || '', phone: f.phone || u.phone || '', address: f.address || u.address || '', landmark: f.landmark || u.landmark || '', pincode: f.pincode || u.pincode || '' }));
+  }, [auth.user]); // eslint-disable-line
+  // verify VIP status when a full phone number is typed
+  useEffect(() => { if (form.phone.length === 10) auth.verify(form.phone).catch(() => {}); }, [form.phone]); // eslint-disable-line
 
   // keep chosen slot valid as time passes
   useEffect(() => { if (slotKey && !slots.find((s) => s.key === slotKey && !s.full)) setSlotKey(''); }, [slots]); // eslint-disable-line
@@ -62,19 +70,25 @@ export default function CartDrawer({ config, products, onRefresh }) {
     return (products || []).filter((p) => p.stock_qty > 0 && !inCart.has(p.id) && cats.has(p.category)).slice(0, 8);
   }, [items, products]);
 
-  const canOrder = items.length > 0 && config?.is_store_open && form.name.trim().length >= 2 && form.phone.length === 10 && pinOk && form.address.trim().length >= 8 && chosen && !busy;
+  const closed = config?.store_status === 'Closed';
+  const minOrder = Number(config?.min_order_value || 0);
+  const belowMin = minOrder > 0 && totals.sub > 0 && totals.sub < minOrder;
+  const canOrder = items.length > 0 && !closed && !belowMin && form.name.trim().length >= 2 && form.phone.length === 10 && pinOk && form.address.trim().length >= 8 && chosen && !busy;
 
   const place = async () => {
-    setBusy(true);
+    if (lock.current || busy) return;       // duplicate-click guard
+    lock.current = true; setBusy(true);
     try {
       const o = await api.placeOrder({
         name: form.name, phone: form.phone, pincode: form.pincode, address: form.address, landmark: form.landmark, payment_mode: form.payment,
-        delivery_date: chosen.date, slot_id: chosen.slot.id, coupon_code: coupon && discount > 0 ? coupon.code : undefined, plan: plan || undefined,
+        delivery_date: chosen.date, slot_id: chosen.slot.id, coupon_code: coupon && discount > 0 ? coupon.code : undefined, plan_id: plan || undefined,
+        idempotency_key: idemKey.current,
         items: items.map((i) => ({ product_id: i.product.id, qty: i.qty })),
       });
       auth.rememberPhone(form.phone); auth.verify(form.phone).catch(() => {});
+      idemKey.current = newKey();            // next checkout gets a fresh key
       cart.clear(); setCoupon(null); setCode(''); setDone(o); onRefresh();
-    } catch (e) { toast(e.message, 'err'); onRefresh(); } finally { setBusy(false); }
+    } catch (e) { toast(e.message, 'err'); onRefresh(); } finally { lock.current = false; setBusy(false); }
   };
 
   if (!open) return null;
@@ -99,6 +113,9 @@ export default function CartDrawer({ config, products, onRefresh }) {
         ) : (
           <>
             <div className="flex-1 space-y-3 overflow-y-auto p-4">
+              {closed && <div className="flex gap-2 rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"><AlertTriangle size={18} className="mt-0.5 shrink-0" /><div><b>The store is temporarily closed.</b><div className="text-xs">{config?.status_message || 'Please check back soon. You can keep your cart and order later.'}</div></div></div>}
+              {config?.store_status === 'NextSlot' && <div className="flex gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><AlertTriangle size={18} className="mt-0.5 shrink-0" /><div><b>Accepting orders for the next slot only.</b><div className="text-xs">{config?.status_message || 'Today\'s remaining slots are fully booked or paused.'}</div></div></div>}
+              {belowMin && !closed && <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Minimum order is <b>{inr(minOrder)}</b>. Add <b>{inr(minOrder - totals.sub)}</b> more to place your order.</div>}
               {/* free delivery progress */}
               <div className="card p-3">
                 <div className="flex items-center gap-2 text-xs font-semibold text-slate-700"><Truck size={15} className="text-brand" />
@@ -127,15 +144,19 @@ export default function CartDrawer({ config, products, onRefresh }) {
               </div>
 
               {/* VIP toggle */}
-              {!auth.member && (
+              {!auth.member && (config?.plans || []).length > 0 && (
                 <div className={`rounded-2xl border-2 p-3 transition ${plan ? 'border-amber-400 bg-amber-50' : 'border-dashed border-amber-300 bg-white'}`}>
                   <div className="flex items-start gap-3">
                     <div className="rounded-xl bg-amber-100 p-2 text-amber-700"><Crown size={18} /></div>
                     <div className="flex-1">
-                      <div className="text-sm font-bold text-slate-900">{plan ? `VIP ${plan} Pass added` : `Add ₹${config?.plans?.[0]?.price ?? 99} VIP Pass to save ${inr(Math.max(0, totals.vipSaving - (config?.plans?.[0]?.price ?? 99)))}`}</div>
-                      <p className="text-xs text-slate-600">{totals.vipSaving > 0 ? `VIP prices save ${inr(totals.vipSaving)} on this order.` : 'Unlock wholesale prices on every order.'} {plan && 'Prices updated.'}</p>
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {(config?.plans || []).map((p) => <button key={p.name} onClick={() => setPlan(plan === p.name ? null : p.name)} className={`rounded-lg px-2.5 py-1 text-xs font-bold ring-1 transition ${plan === p.name ? 'bg-amber-500 text-white ring-amber-500' : 'bg-white text-slate-700 ring-slate-200 hover:ring-amber-400'}`}>{p.name} {inr(p.price)}</button>)}
+                      <div className="text-sm font-bold text-slate-900">{planInfo ? `${planInfo.name} added` : `Add a VIP Pass from ${inr(Math.min(...config.plans.map((p) => p.price)))} to save ${inr(Math.max(0, totals.vipSaving - Math.min(...config.plans.map((p) => p.price))))}`}</div>
+                      <p className="text-xs text-slate-600">{totals.vipSaving > 0 ? `VIP prices save ${inr(totals.vipSaving)} on this order.` : 'Unlock member prices on every order.'} {planInfo && 'VIP prices are applied now. The pass activates after delivery and payment.'}</p>
+                      <div className="mt-2 grid gap-1.5">
+                        {config.plans.map((p) => (
+                          <button key={p.id} onClick={() => setPlan(plan === p.id ? null : p.id)} className={`flex items-center justify-between rounded-lg px-3 py-1.5 text-left text-xs font-bold ring-1 transition ${plan === p.id ? 'bg-amber-500 text-white ring-amber-500' : 'bg-white text-slate-700 ring-slate-200 hover:ring-amber-400'}`}>
+                            <span>{p.name} <span className="font-medium opacity-80">· {planDuration(p.duration_days)}</span>{p.badge && <span className={`ml-1.5 rounded px-1 text-[10px] ${plan === p.id ? 'bg-white/25' : 'bg-amber-100 text-amber-800'}`}>{p.badge}</span>}</span>
+                            <span>{inr(p.price)}</span>
+                          </button>))}
                       </div>
                     </div>
                   </div>
@@ -206,14 +227,14 @@ export default function CartDrawer({ config, products, onRefresh }) {
                 {totals.mrp - totals.sub > 0 && <Line l="You save on MRP" v={`- ${inr(totals.mrp - totals.sub)}`} green />}
                 {discount > 0 && <Line l="Coupon" v={`- ${inr(discount)}`} green />}
                 <Line l="Delivery" v={deliveryFee ? inr(deliveryFee) : 'FREE'} green={!deliveryFee} />
-                {plan && <Line l={`VIP ${plan} Pass`} v={inr(planFee)} />}
+                {planInfo && <Line l={planInfo.name} v={inr(planFee)} />}
               </div>
             </div>
 
             <div className="border-t border-slate-200 bg-white p-4">
-              {!config?.is_store_open && <p className="mb-2 text-center text-xs font-semibold text-rose-600">The store is closed right now. Please order later.</p>}
+              {closed && <p className="mb-2 text-center text-xs font-semibold text-rose-600">The store is temporarily closed. Please order later.</p>}
               <button onClick={place} disabled={!canOrder} className="btn-primary w-full !py-3.5 text-base">
-                {busy ? <Loader2 size={18} className="animate-spin" /> : null}Place order · {inr(total)}
+                {busy ? <><Loader2 size={18} className="animate-spin" />Placing Order...</> : <>Place order · {inr(total)}</>}
               </button>
               <p className="mt-1.5 text-center text-[11px] text-slate-500">Pay {form.payment === 'COD' ? 'cash' : 'via UPI'} when your order arrives</p>
             </div>

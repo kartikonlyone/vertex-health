@@ -1,7 +1,7 @@
 const BASE = import.meta.env.VITE_API_BASE || '';
 
 export class ApiError extends Error {
-  constructor(message, status) { super(message); this.status = status; }
+  constructor(message, status, data) { super(message); this.status = status; this.data = data; }
 }
 
 async function request(path, { method = 'GET', body, token, form } = {}) {
@@ -15,7 +15,7 @@ async function request(path, { method = 'GET', body, token, form } = {}) {
   catch { throw new ApiError('No internet connection. Please check and try again.', 0); }
   let data = null;
   try { data = await res.json(); } catch { /* empty */ }
-  if (!res.ok) throw new ApiError(data?.error || 'Something went wrong. Please try again.', res.status);
+  if (!res.ok) throw new ApiError(data?.error || 'Something went wrong. Please try again.', res.status, data);
   return data;
 }
 
@@ -24,11 +24,14 @@ export const api = {
   products: (params = {}) => request(`/products?${new URLSearchParams(params)}`),
   product: (id) => request(`/products/${id}`),
   notify: (product_id, phone) => request('/stock-alerts', { method: 'POST', body: { product_id, phone } }),
-  review: (b) => request('/reviews', { method: 'POST', body: b }),
+  review: (b, token) => request('/reviews', { method: 'POST', body: b, token }),
   verifyMember: (phone) => request('/members/verify', { method: 'POST', body: { phone } }),
   coupon: (code, subtotal) => request('/coupons/validate', { method: 'POST', body: { code, subtotal } }),
   placeOrder: (b) => request('/orders', { method: 'POST', body: b }),
-  customer: (phone) => request(`/orders/customer/${phone}`),
+  customerOrders: (phone, token) => request(`/orders/customer/${phone}`, { token }),
+  customerLogin: (phone, password) => request('/customer/login', { method: 'POST', body: { phone, password } }),
+  customerRegister: (b) => request('/customer/register', { method: 'POST', body: b }),
+  bill: (orderNumber, token) => request(`/bill/${encodeURIComponent(orderNumber)}/${encodeURIComponent(token)}`),
   // admin
   admin: (token) => ({
     login: (username, password) => request('/admin/login', { method: 'POST', body: { username, password } }),

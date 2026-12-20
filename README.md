@@ -1,100 +1,70 @@
 # Vertex Health: Online Store + VIP Membership Platform
 
-React (Vite + Tailwind PWA) + Node/Express REST API + MySQL/MariaDB.
+React (Vite + Tailwind PWA) + Node/Express REST API + MySQL / MariaDB / TiDB.
 
 ```
 Vertex Health/
 ├── README.md
-├── server/                      Node.js + Express API
-│   ├── schema.sql               11 tables + demo seed data
-│   ├── clean-demo-data.sql      run once before going live
+├── .github/workflows/keepalive.yml     optional free ping for a sleeping Render backend
+├── server/                              Node.js + Express API
+│   ├── schema.sql                       clean, safe-to-re-run schema (never drops data)
+│   ├── seed-demo.sql                    demo products/orders, local testing only
+│   ├── clean-demo-data.sql              removes demo orders/customers (read the warning inside)
 │   ├── .env.example
-│   ├── package.json
-│   ├── uploads/                 product images uploaded from admin
-│   └── src/
-│       ├── index.js             app, security, static serving
-│       ├── db.js  lib.js  auth.js
-│       └── routes/ public.js  admin.js
-└── client/                      React storefront + /admin dashboard
-    ├── index.html  vite.config.js  tailwind.config.js
-    ├── public/ manifest.json, icons/, img/
-    └── src/
-        ├── api.js  utils.js  index.css  main.jsx  App.jsx
-        ├── context/ CartContext.jsx  AuthContext.jsx
-        ├── components/ (Navbar, ProductCard, CartDrawer, BillModal ...)
-        └── pages/ Storefront.jsx, admin/ (Analytics, Orders, Inventory, Members, SettingsTab)
+│   └── src/ index.js db.js lib.js auth.js plans.js orderlib.js storage.js routes/ public.js admin.js
+└── client/                              React storefront, /admin dashboard, /bill/<order>/<token> bill page
+    └── src/ api.js utils.js context/ components/ pages/ pages/admin/
 ```
 
-## Run locally (3 steps)
-
-Requirements: Node 18+, MySQL 8 or MariaDB 10.5+.
-
-**1. Database**
+## Run locally
 ```bash
-cd server
-mysql -u root -p < schema.sql
+# 1. database
+mysql -u root -p < server/schema.sql
+mysql -u root -p < server/seed-demo.sql        # optional demo data
+
+# 2. API
+cd server && cp .env.example .env              # edit DB_USER / DB_PASSWORD, ADMIN_PASSWORD, JWT_SECRET
+npm install && npm run dev                     # http://localhost:5000
+
+# 3. website (new terminal)
+cd client && npm install && npm run dev        # http://localhost:5173  (admin: /admin)
 ```
+Default admin login: `admin` / `ChangeMe@123`. Change it in `server/.env`. If a password contains `#`, put it in quotes.
 
-**2. API server**
-```bash
-cd server
-cp .env.example .env        # edit DB_USER / DB_PASSWORD, ADMIN_PASSWORD, JWT_SECRET
-npm install
-npm run dev                 # http://localhost:5000
-```
+## Deploy (Vercel + Render + TiDB)
+**Render (backend) environment variables**
+| Variable | Value |
+|---|---|
+| `NODE_ENV` | `production` |
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | your TiDB details |
+| `DB_SSL` | `true` (TiDB Cloud needs TLS) |
+| `JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD` | your own strong values |
+| `CORS_ORIGIN` | `https://vertex-health-alpha.vercel.app` (exact URL, no trailing slash; no wildcard is ever used) |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | for permanent product photos |
 
-**3. Frontend (new terminal)**
-```bash
-cd client
-npm install
-npm run dev                 # http://localhost:5173   (admin: /admin)
-```
-Default admin login: `admin` / `ChangeMe@123` (change in `server/.env`).
+**Vercel (frontend) environment variables:** `VITE_API_BASE` = your Render URL, `VITE_SITE_URL` = your Vercel URL.
 
-## Production (single server)
-```bash
-cd client && npm install && npm run build
-cd ../server && npm install
-# set NODE_ENV=production in .env (server refuses to start with default password / secret)
-node src/index.js           # serves API + built site on one port
-```
-Use pm2 + nginx + HTTPS (Let's Encrypt). PWA install needs HTTPS.
+**Your live database upgrades itself** when the new backend starts (look for `DB migrated:` lines in the Render logs). Take a TiDB backup first.
 
-## What I fixed / added versus your spec
-1. **Free delivery threshold conflict**: spec said ₹399 in one place and ₹299 in another. Now: ₹399 for everyone, ₹299 for VIP members. All amounts are editable in Admin > Settings.
-2. **Profit formula**: delivery fee collected from the customer was missing. Now `net_profit = items − coupon − cost + delivery fee − delivery cost`. Delivery cost per order is a setting.
-3. **No double counting**: expenses of category "Delivery" are not subtracted again in total P&L (delivery cost is already inside every order's profit).
-4. **Membership revenue** counts every non-cancelled paid plan. If the order that bought a plan is Cancelled/RTO, the plan is revoked and the old expiry restored.
-5. **Server-side truth**: prices, cost, member status, coupon, delivery fee, slot cutoff (in IST), slot capacity, stock and expiry are all re-checked inside one DB transaction with row locks (no overselling).
-6. Cancelled/RTO is final (stock is restored once). Delivered orders cannot be changed.
-7. Slots capacity (`max_orders`) is enforced and shown as "Full / N left". Delivery date limited to today/tomorrow.
-8. Security: helmet, rate limits (login, phone lookups, orders), admin password from env, JWT 12h, image upload type/size limits, production start guard.
-9. Added: order tracking by phone, reviews only for delivered products (one per customer), restock "Done" marking, member "Lapsed" status, renew buttons, coupon min-order check, margin warning when VIP price is below cost, per-slot delivery slips, demo-data cleaner, PWA offline caching.
-10. Customer prices are never sent with `cost_price`; only admin endpoints can read it.
+**Keep Render awake:** create a free monitor on UptimeRobot or cron-job.org that opens `https://<your-render-app>.onrender.com/api/health` every 10 minutes
+(or use `.github/workflows/keepalive.yml`).
 
-## IMPORTANT business and legal points (please verify)
-- **Medical devices are NOT fully "zero license".** BP monitors, glucometers + strips, nebulizers and digital thermometers are *notified medical devices* in India (Medical Devices Rules 2017). Selling them can require a drug/device **sale licence** from your state drug controller (CDSCO/State FDA). Start with skincare, baby care, hygiene, ortho supports and wellness; add devices only after checking with your local drug inspector / a CA.
-- **Friend's medical store as supplier:** a retail chemist generally cannot sell to a non-licensee for resale. Ask for a proper **wholesale GST/cash bill**, or buy from a distributor. Keep purchase bills for batch/expiry traceability.
-- **GST:** the ₹40 lakh limit applies to goods suppliers *within a state*; registration is mandatory earlier for inter-state sales or if you sell through marketplaces. Talk to a CA before launch. The bill shown is an "order summary / estimate receipt", not a tax invoice.
-- **Expiry:** the shop refuses to sell expired items (server-side). Keep batch + expiry updated.
-- **Phone-only VIP unlock** (as you asked) means anyone who knows a member's number can get member prices. The server only checks the number; if abuse happens, add OTP (MSG91 / Twilio) in `members/verify`.
-- Margins in your sheet are thin at VIP prices (4 to 10%). The Add Product form warns you if VIP margin goes negative. Delivery cost (~₹25) can eat the profit on small orders, so check the Analytics tab weekly.
+## What is new in this version
+**VIP plans** (Admin > Settings > VIP membership plans): name, price, days, badge, active/hidden. Defaults: 1-Month Trial ₹99 / 30 days, 3-Month Saver ₹249 / 90 days, 1-Year Family Shield ₹999 / 365 days. A price change only affects new orders; placed orders keep their price and duration.
+**Membership flow:** adding a pass to the cart gives VIP prices on the same order. The membership is `Pending` until the order is Delivered AND Paid, then it becomes `Active` for the plan's exact days (and extends a running plan). Cancelled / RTO orders cancel the membership.
+**Item-level control** (Orders > Edit items & bill): Accept / Reject each item, change quantity, price, landing cost and MRP (optionally update the catalogue), ± manual adjustment, delivery-fee waiver. Bill, net profit and stock update automatically; rejected quantity returns to inventory.
+**Payments:** mode Cash / UPI (QR) / Split, status Pending / Paid / Partial / Refunded, optional UTR. A UPI QR (`upi://pay?...`) is printed on every bill for the amount still due and changes when items are rejected. Add your UPI ID in Settings.
+**Collection summary card** (top of Analytics and Orders): cash collected, UPI collected, pending COD.
+**Picking list:** combined item counts for a date / slot, copy or print.
+**WhatsApp buttons** on every order: Confirm Order, Send Updated Bill (with a private bill link), status updates.
+**Store controls:** Open / Temporarily Closed / Next Slot only (with message) and a minimum order value, both shown clearly at checkout.
+**Customer accounts:** phone + password. Order history and bills are private; the old open `/orders/customer/:phone` is now login-only. Someone who ordered as a guest proves ownership with an old order number when creating the password. Admin can reset a customer's password in Members.
+**Duplicate-order guard:** the button disables with "Placing Order..." and the server accepts each checkout attempt only once.
+**Security:** exact-origin CORS, rate limits, safe schema (no DROP / TRUNCATE), bill links use a secret token, VIP check returns only the first name.
+**Images:** with Cloudinary keys uploads are permanent and automatically compressed. Without them uploads are temporary on free hosting; use image links.
 
-## Daily workflow
-1. Admin > Dispatch: filter *Today + Evening slot*, tick "Group by Landmark" and print Delivery Slips.
-2. Buy the confirmed items (JIT), mark orders **Packed**, then **Out for Delivery** (one-click WhatsApp message), then **Delivered** after cash/UPI.
-3. Restock alerts: Inventory tab > "Customer restock requests" > Notify.
-
-## Update notes (Dec 2026)
-**Database (run once on your live TiDB):** `server/migrations/2026-12-reviews-and-plans.sql`
-**Plans:** Monthly ₹99, Quarterly ₹399, Yearly ₹999 (edit `PLANS` in `server/src/lib.js`).
-**Vercel env vars:** `VITE_API_BASE=https://<your-render-app>.onrender.com`, `VITE_SITE_URL=https://<your-site>.vercel.app` (needed for WhatsApp preview image and uploaded product images).
-**Render env:** `CORS_ORIGIN=https://<your-site>.vercel.app`.
-**Keep backend awake:** UptimeRobot HTTP monitor on `https://<your-render-app>.onrender.com/health` every 5 min.
-**Uploads on Render:** the free disk is wiped on every deploy/restart, so use the *Image URL* field (Cloudinary / Imgur / ImageKit) for product photos instead of file upload.
-
-## Update notes (search, pagination, forms)
-- Homepage: 12 products per page with page numbers (server-side). Search is typo-tolerant, ignores punctuation/case, understands synonyms (e.g. "blood pressure" finds BP monitors) and shows similar products when nothing matches every word.
-- Admin lists are paginated (Inventory 12, Orders 12, Members 15, Expenses 8, Reviews 6).
-- Fixed: typing in admin price fields no longer loses focus after one digit (inline component remount). Fixed: Orders filter crash.
-- Images: https links, Google Drive / Imgur / Dropbox share links, remove-image button, fallback picture for broken links.
+## Known limits (honest list)
+- A phone number + password is not OTP. A stranger could register a phone number nobody has used before. Add OTP (MSG91 / Firebase) when you have budget.
+- The "VIP member check" by phone number (your original requirement) lets anyone who knows a member's number see member prices.
+- Medical devices may need a drug / device sale licence, and buying from a retail chemist for resale needs proper wholesale bills. Check with a CA / drug inspector.
+- GST invoice is not generated (bills are "order summary / estimate receipts").

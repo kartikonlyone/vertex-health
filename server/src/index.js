@@ -2,7 +2,9 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import rateLimit from 'express-rate-limit';
+import rateLimitLib from 'express-rate-limit';
+// DISABLE_RATE_LIMIT=true is for automated tests only
+const rateLimit = (o) => (process.env.DISABLE_RATE_LIMIT === 'true' ? (_q, _s, next) => next() : rateLimitLib(o));
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -21,12 +23,24 @@ if (PROD && (!process.env.JWT_SECRET || process.env.JWT_SECRET.startsWith('chang
 
 app.set('trust proxy', 1);
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' }, contentSecurityPolicy: false }));
-app.use(cors({ origin: (process.env.CORS_ORIGIN || '').split(',').filter(Boolean).length ? process.env.CORS_ORIGIN.split(',') : true }));
+// CORS lock: only the exact origins listed in CORS_ORIGIN may call the API from a browser (no wildcard).
+const allowedOrigins = (process.env.CORS_ORIGIN || '').split(',').map((o) => o.trim().replace(/\/$/, '')).filter(Boolean);
+if (PROD && !allowedOrigins.length) console.warn('CORS_ORIGIN is not set: browsers on other domains (e.g. your Vercel site) will be blocked. Set it to your site URL.');
+app.use(cors({
+  origin(origin, cb) {
+    if (!origin) return cb(null, true);                                           // same-origin / server-to-server / curl
+    if (allowedOrigins.includes(origin.replace(/\/$/, ''))) return cb(null, true);
+    if (!PROD && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return cb(null, true); // local development only
+    return cb(null, false);
+  },
+}));
 app.use(express.json({ limit: '200kb' }));
 
 // Brute-force / abuse protection
 app.use('/api/admin/login', rateLimit({ windowMs: 15 * 60 * 1000, max: 10, message: { error: 'Too many login attempts. Try again in 15 minutes.' } }));
 app.use(['/api/members/verify', '/api/orders/customer', '/api/reviews', '/api/stock-alerts'], rateLimit({ windowMs: 60 * 1000, max: 30, message: { error: 'Too many requests. Please slow down.' } }));
+app.use('/api/customer', rateLimit({ windowMs: 15 * 60 * 1000, max: 20, message: { error: 'Too many attempts. Please try again in a few minutes.' } }));
+app.use('/api/bill', rateLimit({ windowMs: 60 * 1000, max: 60, message: { error: 'Too many requests. Please slow down.' } }));
 app.use('/api/orders', rateLimit({ windowMs: 60 * 1000, max: 20, message: { error: 'Too many requests. Please slow down.' } }));
 
 // Ping this from UptimeRobot every 5-10 min so a free Render instance (and TiDB) stays awake

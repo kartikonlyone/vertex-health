@@ -8,7 +8,7 @@ const Section = ({ title, children, action }) => <section className="card p-4"><
 export default function SettingsTab({ A }) {
   return (
     <div className="space-y-5"><h1 className="text-xl font-extrabold">Delivery Slots, Marketing & Store Settings</h1>
-      <div className="grid gap-5 xl:grid-cols-2"><StoreSettings A={A} /><Slots A={A} /><Coupons A={A} /><Expenses A={A} /></div></div>
+      <div className="grid gap-5 xl:grid-cols-2"><StoreSettings A={A} /><div className="space-y-5"><PlansManager A={A} /><Slots A={A} /></div><Coupons A={A} /><Expenses A={A} /></div></div>
   );
 }
 
@@ -18,18 +18,65 @@ function StoreSettings({ A }) {
   if (!s) return <Section title="Store settings"><Spinner /></Section>;
   const set = (k) => (e) => setS({ ...s, [k]: e.target.value });
   const save = async () => { try { await A.put('/store-config', { ...s, serviceable_pincodes: s.serviceable_pincodes }); toast('Store settings saved'); } catch (e) { toast(e.message, 'err'); } };
+  const STATUS = [['Open', 'Open', 'bg-emerald-600'], ['NextSlot', 'Next Slot only', 'bg-amber-500'], ['Closed', 'Temporarily Closed', 'bg-rose-600']];
   return (
     <Section title="Store settings">
       <div className="space-y-3">
-        <label className="flex items-center justify-between rounded-xl bg-slate-50 p-3 text-sm font-semibold">Store is {s.is_store_open ? <span className="text-emerald-600">OPEN</span> : <span className="text-rose-600">CLOSED</span>}
-          <button onClick={() => setS({ ...s, is_store_open: !s.is_store_open })} className={`relative h-6 w-11 rounded-full transition ${s.is_store_open ? 'bg-brand' : 'bg-slate-300'}`}><span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${s.is_store_open ? 'left-[22px]' : 'left-0.5'}`} /></button></label>
+        <div>
+          <label className="label">Store status (shown on the checkout screen)</label>
+          <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 text-xs font-bold" role="group" aria-label="Store status">
+            {STATUS.map(([k, l, c]) => <button key={k} type="button" onClick={() => setS({ ...s, store_status: k })} aria-pressed={s.store_status === k} className={`rounded-lg px-1 py-2 transition ${s.store_status === k ? `${c} text-white shadow` : 'text-slate-600 hover:bg-white'}`}>{l}</button>)}
+          </div>
+          <p className="mt-1 text-[11px] text-slate-500">{s.store_status === 'Closed' ? 'Customers can browse but cannot place orders.' : s.store_status === 'NextSlot' ? 'Customers can only choose the next available delivery slot.' : 'Orders are accepted for every open slot.'}</p>
+          {s.store_status !== 'Open' && <input className="input mt-2" placeholder="Message shown to customers (optional)" value={s.status_message || ''} onChange={set('status_message')} maxLength={200} />}
+        </div>
         <div><label className="label">Announcement bar text</label><input className="input" value={s.announcement_text || ''} onChange={set('announcement_text')} /></div>
         <div><label className="label">Serviceable pincodes (comma separated)</label><textarea className="input" rows={2} value={s.serviceable_pincodes} onChange={set('serviceable_pincodes')} /></div>
         <div><label className="label">WhatsApp number (with country code, e.g. 919876543210)</label><input className="input" value={s.whatsapp_number} onChange={set('whatsapp_number')} /></div>
         <div className="grid grid-cols-2 gap-3">
-          {[['delivery_fee', 'Delivery fee ₹'], ['free_delivery_min', 'Free delivery above ₹'], ['member_free_delivery_min', 'VIP free delivery above ₹'], ['delivery_cost_per_order', 'Your delivery cost / order ₹']].map(([k, l]) => <div key={k}><label className="label">{l}</label><input type="number" min="0" className="input" value={s[k]} onChange={set(k)} /></div>)}</div>
+          <div><label className="label">Your UPI ID (for bill QR codes)</label><input className="input" value={s.upi_id || ''} onChange={set('upi_id')} placeholder="yourname@bank" autoCapitalize="none" /></div>
+          <div><label className="label">Payee name on QR</label><input className="input" value={s.upi_name || ''} onChange={set('upi_name')} placeholder="Vertex Health" /></div>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          {[['delivery_fee', 'Delivery fee ₹'], ['free_delivery_min', 'Free delivery above ₹'], ['member_free_delivery_min', 'VIP free delivery above ₹'], ['min_order_value', 'Minimum order value ₹ (0 = none)'], ['delivery_cost_per_order', 'Your delivery cost / order ₹']].map(([k, l]) => <div key={k}><label className="label">{l}</label><input type="number" min="0" className="input" value={s[k]} onChange={set(k)} /></div>)}</div>
         <button onClick={save} className="btn-primary w-full">Save settings</button>
       </div>
+    </Section>
+  );
+}
+
+/* ---------- VIP membership plans (editable) ---------- */
+function PlansManager({ A }) {
+  const [rows, setRows] = useState(null); const E = { name: '', price: '', duration_days: '', badge: '', is_active: true, sort_order: 0 }; const [n, setN] = useState(E);
+  const load = () => A.get('/plans').then((r) => setRows(r.map((p) => ({ ...p, price: String(p.price), duration_days: String(p.duration_days), badge: p.badge || '', is_active: !!p.is_active }))));
+  useEffect(() => { load(); }, []); // eslint-disable-line
+  const edit = (id, patch) => setRows((rs) => rs.map((p) => (p.id === id ? { ...p, ...patch, dirty: true } : p)));
+  const save = async (p) => { try { await A.post('/plans', { ...p, price: Number(p.price), duration_days: Number(p.duration_days) }); toast('Plan saved. New orders use the new price.'); load(); } catch (e) { toast(e.message, 'err'); } };
+  const del = async (p) => { if (!confirm(`Delete "${p.name}"?`)) return; const r = await A.del(`/plans/${p.id}`); toast(r.message || 'Plan deleted'); load(); };
+  const add = async (e) => { e.preventDefault(); try { await A.post('/plans', { ...n, price: Number(n.price), duration_days: Number(n.duration_days), sort_order: (rows?.length || 0) + 1 }); setN(E); toast('Plan added'); load(); } catch (er) { toast(er.message, 'err'); } };
+  return (
+    <Section title="VIP membership plans">
+      <p className="mb-3 text-xs text-slate-500">Price changes apply only to new orders. Orders already placed keep the price and duration they were bought at.</p>
+      {!rows ? <Spinner /> : <ul className="mb-4 space-y-2.5">{rows.map((p) => (
+        <li key={p.id} className="rounded-xl border border-slate-100 bg-slate-50 p-3">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-12">
+            <div className="col-span-2 sm:col-span-5"><label className="label">Plan name</label><input className="input" value={p.name} maxLength={40} onChange={(e) => edit(p.id, { name: e.target.value })} aria-label={`Name of plan ${p.id}`} /></div>
+            <div className="sm:col-span-2"><label className="label">Price ₹</label><input className="input" type="number" min="0" value={p.price} onChange={(e) => edit(p.id, { price: e.target.value })} aria-label={`Price of plan ${p.id}`} /></div>
+            <div className="sm:col-span-2"><label className="label">Days</label><input className="input" type="number" min="1" value={p.duration_days} onChange={(e) => edit(p.id, { duration_days: e.target.value })} aria-label={`Days of plan ${p.id}`} /></div>
+            <div className="col-span-2 sm:col-span-3"><label className="label">Badge / label</label><input className="input" value={p.badge} maxLength={30} placeholder="Best Value" onChange={(e) => edit(p.id, { badge: e.target.value })} aria-label={`Badge of plan ${p.id}`} /></div>
+          </div>
+          <div className="mt-2 flex items-center justify-between">
+            <button onClick={() => edit(p.id, { is_active: !p.is_active })} role="switch" aria-checked={p.is_active} className="flex items-center gap-2 text-xs font-semibold"><span className={`relative h-5 w-9 rounded-full transition ${p.is_active ? 'bg-brand' : 'bg-slate-300'}`}><span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${p.is_active ? 'left-[18px]' : 'left-0.5'}`} /></span>{p.is_active ? 'Active' : 'Hidden'}</button>
+            <div className="flex gap-1.5"><button onClick={() => save(p)} disabled={!p.dirty} className="btn-primary !px-3 !py-1.5 text-xs">Save</button><button onClick={() => del(p)} className="btn-ghost !p-2 text-rose-600" aria-label="Delete plan"><Trash2 size={14} /></button></div>
+          </div>
+        </li>))}</ul>}
+      <form onSubmit={add} className="grid grid-cols-2 gap-2 sm:grid-cols-12">
+        <input className="input col-span-2 sm:col-span-4" required placeholder="New plan name" value={n.name} maxLength={40} onChange={(e) => setN({ ...n, name: e.target.value })} />
+        <input className="input sm:col-span-2" type="number" min="0" required placeholder="Price ₹" value={n.price} onChange={(e) => setN({ ...n, price: e.target.value })} />
+        <input className="input sm:col-span-2" type="number" min="1" required placeholder="Days" value={n.duration_days} onChange={(e) => setN({ ...n, duration_days: e.target.value })} />
+        <input className="input sm:col-span-2" placeholder="Badge" value={n.badge} maxLength={30} onChange={(e) => setN({ ...n, badge: e.target.value })} />
+        <button className="btn-primary col-span-2 sm:col-span-2"><Plus size={15} />Add</button>
+      </form>
     </Section>
   );
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, Crown, IndianRupee, PackageCheck, Receipt, TrendingDown, TrendingUp, Wallet } from 'lucide-react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Spinner, toast } from '../../components/ui';
+import CollectionCard from './CollectionCard';
 import { fmtDate, inr } from '../../utils';
 
 const RANGES = [['today', 'Today'], ['7d', '7 days'], ['30d', '30 days'], ['all', 'All time']];
@@ -12,6 +13,7 @@ export default function Analytics({ A }) {
   const profit = d?.net_profit >= 0;
   return (
     <div className="space-y-5">
+      <CollectionCard A={A} />
       <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-xl font-extrabold">Analytics & P&L</h1>
         <div className="flex gap-1 rounded-full bg-white p-1 shadow-card">{RANGES.map(([k, l]) => <button key={k} onClick={() => setRange(k)} className={`rounded-full px-4 py-1.5 text-sm font-semibold ${range === k ? 'bg-brand text-white' : 'text-slate-600'}`}>{l}</button>)}</div></div>
       {!d ? <div className="py-20"><Spinner /></div> : (

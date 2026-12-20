@@ -1,10 +1,13 @@
 import { Router } from 'express';
-import { q, tx } from '../db.js';
+import bcrypt from 'bcryptjs';
+import { q, tx, newToken } from '../db.js';
+import { requireCustomer, signCustomer } from '../auth.js';
 import {
-  PLANS, HttpError, wrap, istNow, addDays, isPhone, isPincode, clean, money, parseJSON,
+  HttpError, wrap, istNow, addDays, isPhone, isPincode, clean, money, parseJSON,
   isActiveMember, calcCoupon, deliveryFee,
 } from '../lib.js';
-
+import { listPlans, getActivePlan } from '../plans.js';
+import { PUBLIC_ORDER_COLS, attachItems } from '../orderlib.js';
 const r = Router();
 const PUBLIC_COLS = `p.id,p.name,p.brand,p.category,p.image_url,p.gallery_images,p.highlights,p.mrp,
   p.selling_price,p.member_price,p.stock_qty,p.batch_no,p.expiry_date`;
@@ -24,30 +27,43 @@ async function getSettings(conn = null) {
   return s;
 }
 
+
+/* ---------- Delivery slot options (shared by store-config and order validation) ---------- */
+async function slotOptions(Q, now) {
+  const tomorrow = addDays(now.date, 1);
+  const slots = await Q('SELECT id,slot_label,cutoff_time,max_orders FROM delivery_slots WHERE is_active=1 ORDER BY cutoff_time');
+  const booked = await Q(
+    `SELECT delivery_date d, delivery_slot l, COUNT(*) c FROM orders WHERE delivery_date IN (?,?) AND order_status NOT IN ('Cancelled','RTO') GROUP BY delivery_date, delivery_slot`, [now.date, tomorrow]);
+  const cnt = {}; booked.forEach((b) => { cnt[`${b.d}|${b.l}`] = Number(b.c); });
+  const options = [];
+  for (const s of slots) if (now.time < s.cutoff_time) options.push({ date: now.date, slot: s });
+  for (const s of slots) options.push({ date: tomorrow, slot: s });
+  options.forEach((o) => { o.booked = cnt[`${o.date}|${o.slot.slot_label}`] || 0; o.full = o.booked >= o.slot.max_orders; });
+  return { slots, options, cnt, tomorrow };
+}
+
 /* ---------- Store config ---------- */
 r.get('/store-config', wrap(async (_req, res) => {
   const now = istNow();
-  const tomorrow = addDays(now.date, 1);
   const s = await getSettings();
-  const slots = await q('SELECT id,slot_label,cutoff_time,max_orders FROM delivery_slots WHERE is_active=1 ORDER BY cutoff_time');
-  const booked = await q(
-    `SELECT delivery_date d, delivery_slot l, COUNT(*) c FROM orders
-     WHERE delivery_date IN (?,?) AND order_status NOT IN ('Cancelled','RTO') GROUP BY delivery_date, delivery_slot`,
-    [now.date, tomorrow]);
-  const slotBooked = {};
-  booked.forEach((b) => { slotBooked[`${b.d}|${b.l}`] = Number(b.c); });
+  const { slots, options, cnt, tomorrow } = await slotOptions(q, now);
+  const next = options.find((o) => !o.full);
   res.json({
-    is_store_open: !!s.is_store_open,
+    is_store_open: s.store_status !== 'Closed',
+    store_status: s.store_status,
+    status_message: s.status_message,
     announcement_text: s.announcement_text,
     serviceable_pincodes: s.serviceable_pincodes,
     whatsapp_number: s.whatsapp_number,
     delivery_fee: s.delivery_fee,
     free_delivery_min: s.free_delivery_min,
     member_free_delivery_min: s.member_free_delivery_min,
-    plans: Object.entries(PLANS).map(([name, p]) => ({ name, price: p.price, days: p.days })),
+    min_order_value: s.min_order_value,
+    plans: await listPlans(),
     server_time: now,
     tomorrow,
-    slots: slots.map((sl) => ({ ...sl, booked_today: slotBooked[`${now.date}|${sl.slot_label}`] || 0, booked_tomorrow: slotBooked[`${tomorrow}|${sl.slot_label}`] || 0 })),
+    next_slot: next ? { date: next.date, slot_id: next.slot.id } : null,
+    slots: slots.map((sl) => ({ ...sl, booked_today: cnt[`${now.date}|${sl.slot_label}`] || 0, booked_tomorrow: cnt[`${tomorrow}|${sl.slot_label}`] || 0 })),
   });
 }));
 
@@ -141,6 +157,7 @@ r.get('/products/:id', wrap(async (req, res) => {
   res.json({ ...p, reviews, related });
 }));
 
+
 /* ---------- Notify me / reviews ---------- */
 r.post('/stock-alerts', wrap(async (req, res) => {
   const { product_id, phone } = req.body;
@@ -151,20 +168,21 @@ r.post('/stock-alerts', wrap(async (req, res) => {
   res.json({ ok: true, message: "Done! We'll WhatsApp you when it's back in stock." });
 }));
 
-r.post('/reviews', wrap(async (req, res) => {
-  const { product_id, phone, rating, comment, name } = req.body;
-  if (!isPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit mobile number');
+// Reviews need a signed-in customer; the phone comes from the login, never from the request body.
+r.post('/reviews', requireCustomer, wrap(async (req, res) => {
+  const { product_id, rating, comment } = req.body;
+  const phone = req.customer.phone;
   const rt = Number(rating);
   if (!Number.isInteger(rt) || rt < 1 || rt > 5) throw new HttpError(400, 'Rating must be 1 to 5');
   const bought = await q(
     `SELECT 1 FROM orders o JOIN order_items oi ON oi.order_id=o.id
-     WHERE o.customer_phone=? AND oi.product_id=? AND o.order_status='Delivered' LIMIT 1`, [phone, product_id]);
+     WHERE o.customer_phone=? AND oi.product_id=? AND o.order_status='Delivered' AND oi.item_status<>'Rejected' LIMIT 1`, [phone, product_id]);
   if (!bought.length) throw new HttpError(403, 'Only customers with a delivered order of this product can review it');
   const [u] = await q('SELECT name FROM users WHERE phone=?', [phone]);
   await q(
     `INSERT INTO reviews (product_id,user_name,customer_phone,rating,comment,is_verified) VALUES (?,?,?,?,?,1)
      ON DUPLICATE KEY UPDATE rating=VALUES(rating), comment=VALUES(comment)`,
-    [product_id, clean(name || u?.name || 'Customer', 60), phone, rt, clean(comment, 1000)]);
+    [product_id, clean(u?.name || 'Customer', 60), phone, rt, clean(comment, 1000)]);
   res.json({ ok: true, message: 'Thanks for your review!' });
 }));
 
@@ -173,9 +191,8 @@ r.post('/members/verify', wrap(async (req, res) => {
   const { phone } = req.body;
   if (!isPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit mobile number');
   const [u] = await q('SELECT name,is_member,membership_plan,membership_expiry FROM users WHERE phone=?', [phone]);
-  const active = isActiveMember(u, istNow().date);
-  if (!active) return res.json({ is_member: false });
-  res.json({ is_member: true, name: u.name, plan: u.membership_plan, expiry: u.membership_expiry });
+  if (!isActiveMember(u, istNow().date)) return res.json({ is_member: false });
+  res.json({ is_member: true, name: String(u.name).split(' ')[0], plan: u.membership_plan, expiry: u.membership_expiry }); // first name only
 }));
 
 r.post('/coupons/validate', wrap(async (req, res) => {
@@ -187,6 +204,16 @@ r.post('/coupons/validate', wrap(async (req, res) => {
 }));
 
 /* ---------- Place order ---------- */
+const UUID = /^[0-9a-f-]{16,36}$/i;
+class DuplicateOrder extends Error {}
+
+async function orderPayload(Q, row, extra = {}) {
+  const [o] = await attachItems(Q, [{ ...row }]);
+  const cols = PUBLIC_ORDER_COLS.replace(/\s+/g, '').split(',');
+  const out = {}; cols.forEach((k) => { out[k] = o[k]; });
+  return { ...out, items: o.items, ...extra };
+}
+
 r.post('/orders', wrap(async (req, res) => {
   const b = req.body || {};
   const name = clean(b.name, 120), address = clean(b.address, 500), landmark = clean(b.landmark, 200);
@@ -195,9 +222,15 @@ r.post('/orders', wrap(async (req, res) => {
   if (!isPincode(b.pincode)) throw new HttpError(400, 'Enter a valid 6-digit pincode');
   if (address.length < 8) throw new HttpError(400, 'Please enter your full address');
   const payment = b.payment_mode === 'UPI on Delivery' ? 'UPI on Delivery' : 'COD';
-  const planName = b.plan && PLANS[b.plan] ? b.plan : null;
+  const planId = Number(b.plan_id) || null;
+  const idem = UUID.test(String(b.idempotency_key || '')) ? String(b.idempotency_key) : null;
 
-  // merge duplicate lines
+  // double-click / retry protection: the same checkout attempt always returns the same order
+  if (idem) {
+    const [dup] = await q('SELECT * FROM orders WHERE idem_key=?', [idem]);
+    if (dup) return res.status(200).json(await orderPayload(q, dup, { duplicate: true }));
+  }
+
   const lines = new Map();
   for (const it of Array.isArray(b.items) ? b.items : []) {
     const id = Number(it.product_id), qty = Math.floor(Number(it.qty));
@@ -206,124 +239,159 @@ r.post('/orders', wrap(async (req, res) => {
   }
   if (!lines.size) throw new HttpError(400, 'Your cart is empty');
 
-  const order = await tx(async (conn) => {
-    const Q = async (sql, p = []) => (await conn.query(sql, p))[0];
-    const now = istNow();
-    const settings = await getSettings(conn);
-    if (!settings.is_store_open) throw new HttpError(403, 'The store is currently closed. Please try again later.');
-    if (!settings.serviceable_pincodes.includes(String(b.pincode))) throw new HttpError(400, `Sorry, we don't deliver to ${b.pincode} yet.`);
+  let created;
+  try {
+    created = await tx(async (conn) => {
+      const Q = async (sql, p = []) => (await conn.query(sql, p))[0];
+      const now = istNow();
+      const settings = await getSettings(conn);
+      if (settings.store_status === 'Closed') throw new HttpError(403, settings.status_message || 'The store is temporarily closed. Please try again later.');
+      if (!settings.serviceable_pincodes.includes(String(b.pincode))) throw new HttpError(400, `Sorry, we don't deliver to ${b.pincode} yet.`);
 
-    // slot validation (cutoff + capacity)
-    const [slot] = await Q('SELECT * FROM delivery_slots WHERE id=? AND is_active=1 FOR UPDATE', [Number(b.slot_id)]);
-    if (!slot) throw new HttpError(400, 'Please choose a delivery slot');
-    const dd = String(b.delivery_date);
-    if (dd !== now.date && dd !== addDays(now.date, 1)) throw new HttpError(400, 'Delivery is available for today or tomorrow only');
-    if (dd === now.date && now.time >= slot.cutoff_time) throw new HttpError(400, 'This slot has closed for today. Please pick another slot.');
-    const [{ c }] = await Q(`SELECT COUNT(*) c FROM orders WHERE delivery_date=? AND delivery_slot=? AND order_status NOT IN ('Cancelled','RTO')`, [dd, slot.slot_label]);
-    if (c >= slot.max_orders) throw new HttpError(400, 'This slot is full. Please pick another slot.');
+      // delivery slot: cutoff, capacity, and "Next Slot only" mode
+      const [slot] = await Q('SELECT * FROM delivery_slots WHERE id=? AND is_active=1 FOR UPDATE', [Number(b.slot_id)]);
+      if (!slot) throw new HttpError(400, 'Please choose a delivery slot');
+      const dd = String(b.delivery_date);
+      if (dd !== now.date && dd !== addDays(now.date, 1)) throw new HttpError(400, 'Delivery is available for today or tomorrow only');
+      if (dd === now.date && now.time >= slot.cutoff_time) throw new HttpError(400, 'This slot has closed for today. Please pick another slot.');
+      const { options } = await slotOptions(Q, now);
+      const chosen = options.find((o) => o.date === dd && o.slot.id === slot.id);
+      if (!chosen || chosen.full) throw new HttpError(400, 'This slot is full. Please pick another slot.');
+      if (settings.store_status === 'NextSlot') {
+        const next = options.find((o) => !o.full);
+        if (!next || next.date !== dd || next.slot.id !== slot.id) throw new HttpError(400, `We are only accepting orders for the next slot right now (${next ? next.slot.slot_label : 'none available'}).`);
+      }
 
-    // products: authoritative prices from DB
-    const ids = [...lines.keys()];
-    const prods = await Q('SELECT * FROM products WHERE id IN (?) FOR UPDATE', [ids]);
-    const byId = new Map(prods.map((p) => [p.id, p]));
-    const [user] = await Q('SELECT * FROM users WHERE phone=? FOR UPDATE', [b.phone]);
-    const memberNow = isActiveMember(user, now.date);
-    const memberPricing = memberNow || !!planName;
+      const ids = [...lines.keys()];
+      const prods = await Q('SELECT * FROM products WHERE id IN (?) FOR UPDATE', [ids]);
+      const byId = new Map(prods.map((p) => [p.id, p]));
+      const [user] = await Q('SELECT * FROM users WHERE phone=? FOR UPDATE', [b.phone]);
+      const plan = planId ? await getActivePlan(Q, planId) : null;
+      if (planId && !plan) throw new HttpError(400, 'This membership plan is no longer available. Please choose another.');
+      const memberNow = isActiveMember(user, now.date);
+      const memberPricing = memberNow || !!plan;   // a VIP pass in the cart gives VIP prices on this very order
 
-    let sMrp = 0, sSell = 0, sCost = 0; const items = [];
-    for (const [id, qty] of lines) {
-      const p = byId.get(id);
-      if (!p || !p.is_active) throw new HttpError(400, 'A product in your cart is no longer available');
-      if (p.stock_qty < qty) throw new HttpError(400, `Only ${p.stock_qty} left of "${p.name}"`);
-      if (p.expiry_date && p.expiry_date < now.date) throw new HttpError(400, `"${p.name}" is expired and cannot be sold`);
-      const price = Number(memberPricing ? p.member_price : p.selling_price);
-      sMrp += p.mrp * qty; sSell += price * qty; sCost += Number(p.cost_price) * qty;
-      items.push({ id, name: p.name, qty, mrp: p.mrp, cost: p.cost_price, price });
-    }
-    sMrp = money(sMrp); sSell = money(sSell); sCost = money(sCost);
+      let sMrp = 0, sSell = 0, sCost = 0; const items = [];
+      for (const [id, qty] of lines) {
+        const p = byId.get(id);
+        if (!p || !p.is_active) throw new HttpError(400, 'A product in your cart is no longer available');
+        if (p.stock_qty < qty) throw new HttpError(400, `Only ${p.stock_qty} left of "${p.name}"`);
+        if (p.expiry_date && p.expiry_date < now.date) throw new HttpError(400, `"${p.name}" is expired and cannot be sold`);
+        const price = Number(memberPricing ? p.member_price : p.selling_price);
+        sMrp += p.mrp * qty; sSell += price * qty; sCost += Number(p.cost_price) * qty;
+        items.push({ id, name: p.name, qty, mrp: p.mrp, cost: p.cost_price, price });
+      }
+      sMrp = money(sMrp); sSell = money(sSell); sCost = money(sCost);
+      if (Number(settings.min_order_value) > 0 && sSell < Number(settings.min_order_value))
+        throw new HttpError(400, `Minimum order value is ₹${settings.min_order_value}. Please add ₹${money(settings.min_order_value - sSell)} more.`);
 
-    let discount = 0, couponCode = null;
-    if (b.coupon_code) {
-      couponCode = clean(b.coupon_code, 40).toUpperCase();
-      const [cp] = await Q('SELECT * FROM coupons WHERE code=?', [couponCode]);
-      discount = calcCoupon(cp, sSell, now.date);
-    }
-    const fee = deliveryFee(settings, sSell, memberPricing);
-    const delExp = Number(settings.delivery_cost_per_order);
-    const planFee = planName ? PLANS[planName].price : 0;
-    const total = money(sSell - discount + fee + planFee);
-    const profit = money(sSell - discount - sCost + fee - delExp);
+      let discount = 0, couponCode = null, cpType = null, cpValue = null;
+      if (b.coupon_code) {
+        couponCode = clean(b.coupon_code, 40).toUpperCase();
+        const [cp] = await Q('SELECT * FROM coupons WHERE code=?', [couponCode]);
+        discount = calcCoupon(cp, sSell, now.date); cpType = cp.discount_type; cpValue = cp.discount_value;
+      }
+      const fee = deliveryFee(settings, sSell, memberPricing);
+      const delExp = Number(settings.delivery_cost_per_order);
+      const planFee = plan ? Number(plan.price) : 0;     // price is snapshotted on the order: later plan price changes never touch it
+      const total = money(sSell - discount + fee + planFee);
+      const profit = money(sSell - discount - sCost + fee - delExp);
 
-    // user upsert
-    let userId = user?.id;
-    if (user) {
-      await Q('UPDATE users SET name=?, address=?, landmark=?, pincode=? WHERE id=?', [name, address, landmark, b.pincode, user.id]);
-    } else {
-      userId = (await Q('INSERT INTO users (name,phone,address,landmark,pincode) VALUES (?,?,?,?,?)', [name, b.phone, address, landmark, b.pincode])).insertId;
-    }
+      let userId = user?.id;
+      if (user) await Q('UPDATE users SET name=?, address=?, landmark=?, pincode=? WHERE id=?', [name, address, landmark, b.pincode, user.id]);
+      else userId = (await Q('INSERT INTO users (name,phone,address,landmark,pincode) VALUES (?,?,?,?,?)', [name, b.phone, address, landmark, b.pincode])).insertId;
 
-    // order number
-    let orderNumber, orderId;
-    for (let i = 0; i < 5; i++) {
-      orderNumber = 'VH' + now.date.replaceAll('-', '').slice(2) + Math.random().toString(36).slice(2, 6).toUpperCase();
-      try {
-        orderId = (await Q(
-          `INSERT INTO orders (order_number,user_id,customer_name,customer_phone,delivery_address,landmark,pincode,delivery_date,delivery_slot,
-            subtotal_mrp,subtotal_selling,discount_amount,coupon_code,total_cost,delivery_fee,delivery_expense,membership_plan,membership_fee,member_pricing,total_payable,net_profit,payment_mode)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-          [orderNumber, userId, name, b.phone, address, landmark, b.pincode, dd, slot.slot_label, sMrp, sSell, discount, couponCode, sCost, fee, delExp,
-           planName, planFee, memberPricing ? 1 : 0, total, profit, payment])).insertId;
-        break;
-      } catch (e) { if (e.code !== 'ER_DUP_ENTRY' || i === 4) throw e; }
-    }
-    for (const it of items) {
-      await Q('INSERT INTO order_items (order_id,product_id,product_name,qty,unit_mrp,unit_cost_price,unit_sold_price) VALUES (?,?,?,?,?,?,?)', [orderId, it.id, it.name, it.qty, it.mrp, it.cost, it.price]);
-      await Q('UPDATE products SET stock_qty = stock_qty - ? WHERE id=?', [it.qty, it.id]);
-    }
-
-    // membership activation / extension
-    let membership = null;
-    if (planName) {
-      const plan = PLANS[planName];
-      const base = memberNow ? user.membership_expiry : now.date;
-      const start = memberNow ? addDays(user.membership_expiry, 1) : now.date;
-      const end = addDays(base, plan.days);
-      await Q('INSERT INTO memberships (user_id,order_id,plan_name,amount_paid,start_date,end_date,prev_expiry,status) VALUES (?,?,?,?,?,?,?,?)',
-        [userId, orderId, planName, plan.price, start, end, user?.membership_expiry || null, 'Active']);
-      await Q('UPDATE users SET is_member=1, membership_plan=?, membership_expiry=? WHERE id=?', [planName, end, userId]);
-      membership = { plan: planName, expiry: end };
-    }
-
-    return {
-      order_number: orderNumber, delivery_date: dd, delivery_slot: slot.slot_label,
-      customer_name: name, customer_phone: b.phone, delivery_address: address, landmark, pincode: b.pincode,
-      items: items.map((i) => ({ product_id: i.id, product_name: i.name, qty: i.qty, unit_mrp: i.mrp, unit_sold_price: i.price })),
-      subtotal_mrp: sMrp, subtotal_selling: sSell, discount_amount: discount, coupon_code: couponCode, delivery_fee: fee,
-      membership_plan: planName, membership_fee: planFee, member_pricing: memberPricing, total_payable: total, payment_mode: payment,
-      order_status: 'Pending', created_at: `${now.date} ${now.time}`, membership,
-    };
-  });
-  res.status(201).json(order);
+      let orderNumber, orderId;
+      for (let i = 0; i < 5; i++) {
+        orderNumber = 'VH' + now.date.replaceAll('-', '').slice(2) + Math.random().toString(36).slice(2, 6).toUpperCase();
+        try {
+          orderId = (await Q(
+            `INSERT INTO orders (order_number,user_id,customer_name,customer_phone,delivery_address,landmark,pincode,delivery_date,delivery_slot,
+              subtotal_mrp,subtotal_selling,discount_amount,coupon_code,coupon_type,coupon_value,total_cost,delivery_fee,delivery_expense,
+              membership_plan_id,membership_plan,membership_days,membership_fee,member_pricing,original_total,total_payable,net_profit,payment_mode,bill_token,idem_key)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+            [orderNumber, userId, name, b.phone, address, landmark, b.pincode, dd, slot.slot_label, sMrp, sSell, discount, couponCode, cpType, cpValue, sCost, fee, delExp,
+             plan?.id || null, plan?.name || null, plan?.duration_days || null, planFee, memberPricing ? 1 : 0, total, total, profit, payment, newToken(16), idem])).insertId;
+          break;
+        } catch (e) {
+          if (e.code !== 'ER_DUP_ENTRY') throw e;
+          if (/idem/i.test(e.sqlMessage || '')) throw new DuplicateOrder();
+          if (i === 4) throw e;
+        }
+      }
+      for (const it of items) {
+        await Q('INSERT INTO order_items (order_id,product_id,product_name,qty,unit_mrp,unit_cost_price,unit_sold_price,item_status,delivered_qty) VALUES (?,?,?,?,?,?,?,?,?)',
+          [orderId, it.id, it.name, it.qty, it.mrp, it.cost, it.price, 'Pending', it.qty]);
+        await Q('UPDATE products SET stock_qty = stock_qty - ? WHERE id=?', [it.qty, it.id]);
+      }
+      let membership = null;
+      if (plan) {   // stays Pending until the order is Delivered + Paid (activated from the admin panel)
+        await Q(`INSERT INTO memberships (user_id,order_id,plan_name,amount_paid,duration_days,start_date,end_date,prev_expiry,status) VALUES (?,?,?,?,?,?,?,?,'Pending')`,
+          [userId, orderId, plan.name, planFee, plan.duration_days, now.date, now.date, user?.membership_expiry || null]);
+        membership = { plan: plan.name, days: plan.duration_days, status: 'Pending' };
+      }
+      const [row] = await Q('SELECT * FROM orders WHERE id=?', [orderId]);
+      return orderPayload(Q, row, { membership });
+    });
+  } catch (e) {
+    if (e instanceof DuplicateOrder) { const [dup] = await q('SELECT * FROM orders WHERE idem_key=?', [idem]); return res.status(200).json(await orderPayload(q, dup, { duplicate: true })); }
+    throw e;
+  }
+  res.status(201).json(created);
 }));
 
-/* ---------- Customer: profile + history + bills ---------- */
-r.get('/orders/customer/:phone', wrap(async (req, res) => {
+/* ---------- Public bill link (unguessable token, no login needed) ---------- */
+r.get('/bill/:orderNumber/:token', wrap(async (req, res) => {
+  const [o] = await q(`SELECT ${PUBLIC_ORDER_COLS} FROM orders WHERE order_number=? AND bill_token=?`, [String(req.params.orderNumber).slice(0, 20), String(req.params.token).slice(0, 16)]);
+  if (!o) throw new HttpError(404, 'Bill not found. Please check the link.');
+  await attachItems(q, [o]);
+  const s = await getSettings();
+  res.json({ order: o, store: { whatsapp_number: s.whatsapp_number, upi_id: s.upi_id, upi_name: s.upi_name || 'Vertex Health' } });
+}));
+
+/* ---------- Customer: profile + history + bills (login required, own phone only) ---------- */
+r.get('/orders/customer/:phone', requireCustomer, wrap(async (req, res) => {
   const phone = req.params.phone;
   if (!isPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit mobile number');
+  if (phone !== req.customer.phone) throw new HttpError(403, 'You can only view your own orders');
   const now = istNow();
   const [u] = await q('SELECT id,name,phone,address,landmark,pincode,is_member,membership_plan,membership_expiry FROM users WHERE phone=?', [phone]);
-  const orders = await q(
-    `SELECT id,order_number,customer_name,customer_phone,delivery_address,landmark,pincode,delivery_date,delivery_slot,subtotal_mrp,subtotal_selling,discount_amount,coupon_code,
-            delivery_fee,membership_plan,membership_fee,member_pricing,total_payable,payment_mode,order_status,created_at
-     FROM orders WHERE customer_phone=? ORDER BY id DESC LIMIT 50`, [phone]);
-  if (orders.length) {
-    const its = await q('SELECT order_id,product_id,product_name,qty,unit_mrp,unit_sold_price FROM order_items WHERE order_id IN (?)', [orders.map((o) => o.id)]);
-    orders.forEach((o) => { o.items = its.filter((i) => i.order_id === o.id); });
+  const orders = await attachItems(q, await q(`SELECT ${PUBLIC_ORDER_COLS} FROM orders WHERE customer_phone=? ORDER BY id DESC LIMIT 50`, [phone]));
+  const [pend] = await q(`SELECT plan_name, duration_days FROM memberships WHERE user_id=? AND status='Pending' ORDER BY id DESC LIMIT 1`, [u?.id || 0]);
+  res.json({ profile: u ? { ...u, is_member: isActiveMember(u, now.date), pending_plan: pend || null } : null, orders });
+}));
+
+/* ---------- Customer accounts: register / login (phone + password) ---------- */
+const publicUser = (u) => ({ id: u.id, name: u.name, phone: u.phone, address: u.address, landmark: u.landmark, pincode: u.pincode });
+
+r.post('/customer/register', wrap(async (req, res) => {
+  const { phone, password, order_number } = req.body || {};
+  const name = clean(req.body?.name, 120);
+  if (!isPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit mobile number');
+  if (name.length < 2) throw new HttpError(400, 'Please enter your name');
+  if (String(password || '').length < 6 || String(password).length > 72) throw new HttpError(400, 'Password must be 6 to 72 characters');
+  const hash = await bcrypt.hash(String(password), 10);
+  const [u] = await q('SELECT * FROM users WHERE phone=?', [phone]);
+  if (u?.password_hash) throw new HttpError(409, 'An account already exists for this number. Please sign in.');
+  if (u) {
+    // The number already has a guest profile / orders: prove ownership with one of its order numbers (printed on the bill / WhatsApp message)
+    const [owned] = await q('SELECT 1 FROM orders WHERE customer_phone=? AND order_number=? LIMIT 1', [phone, clean(order_number, 20).toUpperCase()]);
+    const [anyOrder] = await q('SELECT 1 FROM orders WHERE customer_phone=? LIMIT 1', [phone]);
+    if (anyOrder && !owned) throw new HttpError(403, 'For your security, enter one of your previous order numbers (it is on your bill / WhatsApp message) to set up your account.', { need_order_number: true });
+    await q('UPDATE users SET password_hash=?, name=? WHERE id=?', [hash, name, u.id]);
+    return res.status(201).json({ token: signCustomer(u), user: publicUser({ ...u, name }) });
   }
-  res.json({
-    profile: u ? { ...u, is_member: isActiveMember(u, now.date), is_member_raw: !!u.is_member } : null,
-    orders,
-  });
+  const id = (await q('INSERT INTO users (name,phone,password_hash) VALUES (?,?,?)', [name, phone, hash])).insertId;
+  const user = { id, name, phone };
+  res.status(201).json({ token: signCustomer(user), user: publicUser(user) });
+}));
+
+r.post('/customer/login', wrap(async (req, res) => {
+  const { phone, password } = req.body || {};
+  const [u] = isPhone(phone) ? await q('SELECT * FROM users WHERE phone=?', [phone]) : [];
+  const ok = u?.password_hash ? await bcrypt.compare(String(password || ''), u.password_hash) : false;
+  if (!ok) throw new HttpError(401, 'Incorrect mobile number or password');
+  res.json({ token: signCustomer(u), user: publicUser(u) });
 }));
 
 export default r;

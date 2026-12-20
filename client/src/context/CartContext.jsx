@@ -9,7 +9,7 @@ const load = () => { try { return JSON.parse(localStorage.getItem('vh_cart')) ||
 export function CartProvider({ children, config }) {
   const { member } = useAuth();
   const [items, setItems] = useState(load);       // [{product, qty}]
-  const [plan, setPlan] = useState(null);         // 'Monthly' | 'Quarterly' | 'Yearly' | null
+  const [plan, setPlan] = useState(null);         // selected membership plan id, or null
   const [open, setOpen] = useState(false);
 
   useEffect(() => { localStorage.setItem('vh_cart', JSON.stringify(items)); }, [items]);
@@ -38,7 +38,7 @@ export function CartProvider({ children, config }) {
     return { count, mrp, selling, sub, vipSaving };
   }, [items, memberPricing]);
 
-  const planInfo = config?.plans?.find((p) => p.name === plan);
+  const planInfo = config?.plans?.find((p) => p.id === plan) || null;
   const freeMin = memberPricing ? config?.member_free_delivery_min ?? 299 : config?.free_delivery_min ?? 399;
   const deliveryFee = totals.sub === 0 ? 0 : totals.sub >= freeMin ? 0 : config?.delivery_fee ?? 30;
 

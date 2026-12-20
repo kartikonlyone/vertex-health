@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { CheckCircle2, MessageCircle, Printer } from 'lucide-react';
 import BillModal from './BillModal';
-import { fmtDate, inr, orderWhatsAppText, waLink } from '../utils';
+import { billLink, fmtDate, inr, orderWhatsAppText, waLink } from '../utils';
 
 export default function OrderConfirmation({ order, config, onClose }) {
   const [bill, setBill] = useState(false);
@@ -14,7 +14,7 @@ export default function OrderConfirmation({ order, config, onClose }) {
         <div className="flex justify-between"><span className="text-slate-500">Delivery</span><b>{fmtDate(order.delivery_date)}</b></div>
         <div className="flex justify-between"><span className="text-slate-500">Time slot</span><b className="text-right">{order.delivery_slot}</b></div>
         <div className="flex justify-between"><span className="text-slate-500">Pay on delivery ({order.payment_mode})</span><b>{inr(order.total_payable)}</b></div>
-        {order.membership && <div className="rounded-xl bg-amber-50 p-2 text-xs font-semibold text-amber-800">👑 VIP {order.membership.plan} Pass active until {fmtDate(order.membership.expiry)}</div>}
+        {order.membership && <div className="rounded-xl bg-amber-50 p-2 text-xs font-semibold text-amber-800">👑 {order.membership.plan} ({order.membership.days} days) is added. VIP prices are applied to this order, and the pass activates once the order is delivered and paid.</div>}
       </div>
       <div className="mt-4 grid gap-2">
         <button onClick={() => setBill(true)} className="btn-outline"><Printer size={16} />Download / Print Order Slip</button>

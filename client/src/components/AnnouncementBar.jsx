@@ -17,11 +17,12 @@ export default function AnnouncementBar({ config }) {
   return (
     <div className="bg-slate-900 text-[12px] text-white">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-x-5 gap-y-0.5 px-4 py-1.5 text-center">
-        {!config.is_store_open ? (
-          <span className="font-semibold text-amber-300">We are currently closed. You can browse; orders reopen soon.</span>
+        {config.store_status === 'Closed' ? (
+          <span className="font-semibold text-amber-300">{config.status_message || 'We are temporarily closed. You can browse, and orders will reopen soon.'}</span>
         ) : (
           <>
             {config.announcement_text && <span className="flex items-center gap-1.5"><Truck size={13} className="text-emerald-400" />{config.announcement_text}</span>}
+            {config.store_status === 'NextSlot' && <span className="font-semibold text-amber-300">Accepting orders for the next slot only</span>}
             {eta && <span className="flex items-center gap-1.5 text-teal-200"><Clock size={13} />{eta}</span>}
           </>
         )}

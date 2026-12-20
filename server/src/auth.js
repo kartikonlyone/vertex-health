@@ -28,3 +28,19 @@ export function requireAdmin(req, _res, next) {
     next(new HttpError(401, 'Admin login required'));
   }
 }
+
+// ---------- Customer accounts (phone + password) ----------
+export const signCustomer = (u) => jwt.sign({ role: 'customer', uid: u.id, phone: u.phone }, secret(), { expiresIn: '30d' });
+
+export function requireCustomer(req, _res, next) {
+  const h = req.headers.authorization || '';
+  const token = h.startsWith('Bearer ') ? h.slice(7) : null;
+  try {
+    const p = jwt.verify(token, secret());
+    if (p.role !== 'customer') throw new Error('role');
+    req.customer = { uid: p.uid, phone: p.phone };
+    next();
+  } catch {
+    next(new HttpError(401, 'Please sign in to continue'));
+  }
+}

@@ -6,17 +6,17 @@ import { useAuth } from '../context/AuthContext';
 import { Img, Modal, Spinner, Stars, StarPicker, toast } from './ui';
 import { fmtDate, imgSrc, inr, pctOff } from '../utils';
 
-export default function ProductModal({ id, onClose, onOpen, onNotify }) {
+export default function ProductModal({ id, onClose, onOpen, onNotify, onSignIn }) {
   const [p, setP] = useState(null);
   const [err, setErr] = useState('');
   const { qtyOf, add, setQty, memberPricing } = useCart();
   const auth = useAuth();
-  const [rv, setRv] = useState({ open: false, phone: auth.phone || '', rating: 5, comment: '', busy: false });
+  const [rv, setRv] = useState({ open: false, rating: 5, comment: '', busy: false });
   const load = () => api.product(id).then(setP).catch((e) => setErr(e.message));
   useEffect(() => { setP(null); load(); }, [id]); // eslint-disable-line
   const sendReview = async () => {
     setRv((x) => ({ ...x, busy: true }));
-    try { const r = await api.review({ product_id: id, phone: rv.phone, rating: rv.rating, comment: rv.comment }); toast(r.message); setRv((x) => ({ ...x, open: false, comment: '', busy: false })); load(); }
+    try { const r = await api.review({ product_id: id, rating: rv.rating, comment: rv.comment }, auth.ctoken); toast(r.message); setRv((x) => ({ ...x, open: false, comment: '', busy: false })); load(); }
     catch (e) { toast(e.message, 'err'); setRv((x) => ({ ...x, busy: false })); }
   };
 
@@ -79,14 +79,16 @@ export default function ProductModal({ id, onClose, onOpen, onNotify }) {
             <section className="mt-6">
               <div className="mb-2 flex items-center justify-between"><h4 className="text-sm font-bold text-slate-900">Ratings & reviews</h4>
                 <button onClick={() => setRv((x) => ({ ...x, open: !x.open }))} className="btn-outline !px-3 !py-1.5 text-xs">Write a review</button></div>
-              {rv.open && (
+              {rv.open && (auth.loggedIn ? (
                 <div className="mb-3 space-y-3 rounded-xl border border-brand/30 bg-brand-50/40 p-3">
                   <p className="text-xs text-slate-600">Only customers whose order of this product was delivered can review it.</p>
-                  <input className="input" inputMode="numeric" maxLength={10} placeholder="Your order mobile number" value={rv.phone} onChange={(e) => setRv({ ...rv, phone: e.target.value.replace(/\D/g, '') })} />
                   <StarPicker value={rv.rating} onChange={(n) => setRv({ ...rv, rating: n })} />
                   <textarea className="input" rows={2} placeholder="Share your experience (optional)" value={rv.comment} onChange={(e) => setRv({ ...rv, comment: e.target.value })} />
-                  <button onClick={sendReview} disabled={rv.busy || rv.phone.length !== 10} className="btn-primary w-full">Submit review</button>
-                </div>)}
+                  <button onClick={sendReview} disabled={rv.busy} className="btn-primary w-full">Submit review</button>
+                </div>
+              ) : (
+                <div className="mb-3 rounded-xl border border-brand/30 bg-brand-50/40 p-3 text-sm"><p className="text-slate-600">Please sign in to write a review. Only customers with a delivered order can review a product.</p><button onClick={onSignIn} className="btn-primary mt-2 w-full">Sign in / Create account</button></div>
+              ))}
               {p.reviews.length === 0 ? <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No reviews yet. Be the first to review after your order is delivered.</p> : (
                 <div className="space-y-3">{p.reviews.map((r) => (
                   <div key={r.id} className="rounded-xl border border-slate-100 p-3">
