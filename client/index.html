@@ -42,8 +42,26 @@
       #boot .bar i{display:block;height:100%;width:40%;background:#fff;border-radius:4px;animation:b 1.1s infinite ease-in-out}
       @keyframes b{0%{margin-left:-40%}100%{margin-left:100%}}
     </style>
+
+    <!-- Meta Pixel Code -->
+    <script>
+      !function(f,b,e,v,n,t,s)
+      {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+      n.callMethod.apply(n,arguments):n.queue.push(arguments)};
+      if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
+      n.queue=[];t=b.createElement(e);t.async=!0;
+      t.src=v;s=b.getElementsByTagName(e)[0];
+      s.parentNode.insertBefore(t,s)}(window, document,'script',
+      'https://connect.facebook.net/en_US/fbevents.js');
+      fbq('init', '1487996399557382');
+      fbq('track', 'PageView');
+    </script>
+    <!-- End Meta Pixel Code -->
   </head>
   <body class="bg-slate-50 text-slate-800 antialiased">
+    <noscript>
+      <img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id=1487996399557382&ev=PageView&noscript=1" alt="" />
+    </noscript>
     <div id="root">
       <div id="boot">
         <img src="/icons/icon-192.png" width="72" height="72" alt="Vertex Health logo" style="border-radius:18px" />

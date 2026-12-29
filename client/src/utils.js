@@ -72,3 +72,10 @@ export const upiLink = ({ upi, name, amount, order }) =>
 export const billLink = (o) => `${window.location.origin}/bill/${o.order_number}/${o.bill_token}`;
 export const planDuration = (days) => (days % 365 === 0 ? `${days / 365} year${days / 365 > 1 ? 's' : ''}` : days % 30 === 0 ? `${days / 30} month${days / 30 > 1 ? 's' : ''}` : `${days} days`);
 export const newKey = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => ((Math.random() * 16) | 0).toString(16)));
+
+// ---------- Meta Pixel tracking ----------
+export const trackEvent = (eventName, params = {}) => {
+  if (typeof window !== 'undefined' && typeof window.fbq === 'function') {
+    window.fbq('track', eventName, params);
+  }
+};

@@ -4,7 +4,7 @@ import { api } from '../api';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { Img, Modal, Spinner, Stars, StarPicker, toast } from './ui';
-import { fmtDate, imgSrc, inr, pctOff } from '../utils';
+import { fmtDate, imgSrc, inr, pctOff, trackEvent } from '../utils';
 
 export default function ProductModal({ id, onClose, onOpen, onNotify, onSignIn }) {
   const [p, setP] = useState(null);
@@ -14,6 +14,16 @@ export default function ProductModal({ id, onClose, onOpen, onNotify, onSignIn }
   const [rv, setRv] = useState({ open: false, rating: 5, comment: '', busy: false });
   const load = () => api.product(id).then(setP).catch((e) => setErr(e.message));
   useEffect(() => { setP(null); load(); }, [id]); // eslint-disable-line
+  useEffect(() => {
+    if (!p) return;
+    trackEvent('ViewContent', {
+      content_name: p.name,
+      content_ids: [String(p.id)],
+      content_type: 'product',
+      value: Number(memberPricing ? p.member_price : p.selling_price) || 0,
+      currency: 'INR',
+    });
+  }, [p?.id]); // eslint-disable-line
   const sendReview = async () => {
     setRv((x) => ({ ...x, busy: true }));
     try { const r = await api.review({ product_id: id, rating: rv.rating, comment: rv.comment }, auth.ctoken); toast(r.message); setRv((x) => ({ ...x, open: false, comment: '', busy: false })); load(); }

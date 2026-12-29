@@ -6,7 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { Img, toast } from './ui';
 import OrderConfirmation from './OrderConfirmation';
 import { buildSlotOptions, useClock } from './useClock';
-import { hhmm, imgSrc, inr, newKey, planDuration } from '../utils';
+import { hhmm, imgSrc, inr, newKey, planDuration, trackEvent } from '../utils';
 
 export default function CartDrawer({ config, products, onRefresh }) {
   const cart = useCart();
@@ -25,6 +25,7 @@ export default function CartDrawer({ config, products, onRefresh }) {
   const [busy, setBusy] = useState(false); const [done, setDone] = useState(null);
   const lock = useRef(false);            // blocks a second click before React re-renders
   const idemKey = useRef(newKey());      // same checkout attempt => same key => server never creates a second order
+  const checkoutTracked = useRef(false); // ensures InitiateCheckout fires once per drawer open
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
   useEffect(() => { document.body.style.overflow = open ? 'hidden' : ''; return () => { document.body.style.overflow = ''; }; }, [open]);
@@ -65,6 +66,23 @@ export default function CartDrawer({ config, products, onRefresh }) {
   const total = totals.sub - discount + deliveryFee + planFee;
   const chosen = slots.find((s) => s.key === slotKey);
 
+  // Meta Pixel: fire InitiateCheckout once when drawer opens with items
+  useEffect(() => {
+    if (!open) {
+      checkoutTracked.current = false;
+      return;
+    }
+    if (items.length > 0 && !done && !checkoutTracked.current) {
+      checkoutTracked.current = true;
+      trackEvent('InitiateCheckout', {
+        content_ids: items.map((i) => String(i.product.id)),
+        num_items: totals.count,
+        value: Number(total || 0),
+        currency: 'INR',
+      });
+    }
+  }, [open, items.length, done]); // eslint-disable-line
+
   const upsell = useMemo(() => {
     const cats = new Set(items.map((i) => i.product.category)); const inCart = new Set(items.map((i) => i.product.id));
     return (products || []).filter((p) => p.stock_qty > 0 && !inCart.has(p.id) && cats.has(p.category)).slice(0, 8);
@@ -84,6 +102,14 @@ export default function CartDrawer({ config, products, onRefresh }) {
         delivery_date: chosen.date, slot_id: chosen.slot.id, coupon_code: coupon && discount > 0 ? coupon.code : undefined, plan_id: plan || undefined,
         idempotency_key: idemKey.current,
         items: items.map((i) => ({ product_id: i.product.id, qty: i.qty })),
+      });
+      // Meta Pixel: Purchase event on confirmed order
+      trackEvent('Purchase', {
+        content_ids: items.map((i) => String(i.product.id)),
+        content_type: 'product',
+        num_items: totals.count,
+        value: Number(o?.total_payable ?? total ?? 0),
+        currency: 'INR',
       });
       auth.rememberPhone(form.phone); auth.verify(form.phone).catch(() => {});
       idemKey.current = newKey();            // next checkout gets a fresh key
