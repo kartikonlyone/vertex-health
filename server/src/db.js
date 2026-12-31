@@ -77,6 +77,13 @@ export async function ensureSchema() {
 
     let c = await colsOf('users');
     await addCol('users', c, 'password_hash', 'VARCHAR(100) NULL');
+    await addCol('users', c, 'reset_attempts', 'INT NOT NULL DEFAULT 0');
+    await addCol('users', c, 'reset_locked_until', 'DATETIME NULL');
+
+    c = await colsOf('delivery_slots');
+    await addCol('delivery_slots', c, 'available_date', 'DATE NULL');
+    await addCol('delivery_slots', c, 'allow_today', 'BOOLEAN NOT NULL DEFAULT FALSE');
+    await addCol('delivery_slots', c, 'closed_date', 'DATE NULL');
 
     c = await colsOf('products');
     if (c.get('image_url') && Number(c.get('image_url').len) < 1000) { await q('ALTER TABLE products MODIFY COLUMN image_url VARCHAR(1000) NULL'); log('products.image_url length'); }

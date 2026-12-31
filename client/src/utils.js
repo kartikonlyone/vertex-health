@@ -75,6 +75,7 @@ export const newKey = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID()
 
 // ---------- Meta Pixel tracking ----------
 export const trackEvent = (eventName, params = {}) => {
+  console.log('[Pixel]', eventName, params, typeof window.fbq);
   if (typeof window !== 'undefined' && typeof window.fbq === 'function') {
     window.fbq('track', eventName, params);
   }
