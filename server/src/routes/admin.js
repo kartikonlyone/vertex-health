@@ -134,10 +134,8 @@ r.delete('/products/:id', wrap(async (req, res) => {
 /* ---------- Orders ---------- */
 const STATUSES = ['Pending', 'Packed', 'Out for Delivery', 'Delivered', 'Cancelled', 'RTO'];
 r.get('/orders', wrap(async (req, res) => {
-  const { status, date, slot, sort, search } = req.query;
+  const { status, date, slot, sort } = req.query;
   const where = ['1=1']; const params = [];
-  const term = String(search || '').trim();
-  if (term) { where.push('(order_number LIKE ? OR customer_name LIKE ? OR customer_phone LIKE ?)'); const like = `%${term}%`; params.push(like, like, like); }
   if (status && status !== 'All') { where.push('order_status=?'); params.push(status); }
   if (date) { where.push('delivery_date=?'); params.push(date); }
   if (slot && slot !== 'All') { where.push('delivery_slot=?'); params.push(slot); }
@@ -344,49 +342,18 @@ r.patch('/reviews/:id', wrap(async (req, res) => {
 r.delete('/reviews/:id', wrap(async (req, res) => { await q('DELETE FROM reviews WHERE id=?', [req.params.id]); res.json({ ok: true }); }));
 
 /* ---------- Slots ---------- */
-r.get('/slots', wrap(async (_req, res) => res.json(await q(
-  `SELECT s.*,
-    (SELECT COUNT(*) FROM orders o WHERE o.delivery_slot=s.slot_label AND o.delivery_date=CURDATE() AND o.order_status NOT IN ('Cancelled','RTO')) booked_today,
-    (SELECT COUNT(*) FROM orders o WHERE o.delivery_slot=s.slot_label AND o.delivery_date=DATE_ADD(CURDATE(), INTERVAL 1 DAY) AND o.order_status NOT IN ('Cancelled','RTO')) booked_tomorrow
-   FROM delivery_slots s ORDER BY s.available_date IS NULL, s.available_date, s.cutoff_time`))));
+r.get('/slots', wrap(async (_req, res) => res.json(await q('SELECT * FROM delivery_slots ORDER BY cutoff_time'))));
 r.post('/slots', wrap(async (req, res) => {
-  const { id, slot_label, cutoff_time, max_orders, is_active, available_date, allow_today } = req.body;
+  const { id, slot_label, cutoff_time, max_orders, is_active } = req.body;
   const label = clean(slot_label, 100);
   if (!label || !/^\d{2}:\d{2}(:\d{2})?$/.test(cutoff_time || '')) throw new HttpError(400, 'Slot label and cutoff time (HH:MM) are required');
-  const [hour, minute] = String(cutoff_time).split(':').map(Number);
-  if (hour > 23 || minute > 59) throw new HttpError(400, 'Enter a valid cutoff time');
   const cut = cutoff_time.length === 5 ? `${cutoff_time}:00` : cutoff_time;
-  const max = Math.floor(Number(max_orders));
-  if (!(max >= 1 && max <= 500)) throw new HttpError(400, 'Max orders per day must be between 1 and 500');
-  const act = is_active === false || is_active === 0 ? 0 : 1;
-  const date = available_date || null;
-  if (date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < istNow().date || date > addDays(istNow().date, 30))) throw new HttpError(400, 'Choose a delivery date within the next 30 days');
-  const [duplicate] = await q('SELECT id FROM delivery_slots WHERE slot_label=? AND id<>? LIMIT 1', [label, Number(id) || 0]);
-  if (duplicate) throw new HttpError(409, 'Slot names must be unique because order records store the slot name.');
-  if (id) {
-    const [old] = await q('SELECT slot_label FROM delivery_slots WHERE id=?', [id]);
-    if (!old) throw new HttpError(404, 'Slot not found');
-    await q('UPDATE delivery_slots SET slot_label=?,cutoff_time=?,max_orders=?,is_active=?,available_date=?,allow_today=? WHERE id=?',
-      [label, cut, max, act, date, allow_today ? 1 : 0, id]);
-    if (old.slot_label !== label) await q('UPDATE orders SET delivery_slot=? WHERE delivery_slot=? AND delivery_date >= CURDATE()', [label, old.slot_label]);
-  } else {
-    await q('INSERT INTO delivery_slots (slot_label,cutoff_time,max_orders,is_active,available_date,allow_today) VALUES (?,?,?,?,?,?)',
-      [label, cut, max, act, date, allow_today ? 1 : 0]);
-  }
+  const max = Math.max(1, Math.floor(Number(max_orders) || 30)); const act = is_active === false ? 0 : 1;
+  if (id) await q('UPDATE delivery_slots SET slot_label=?,cutoff_time=?,max_orders=?,is_active=? WHERE id=?', [label, cut, max, act, id]);
+  else await q('INSERT INTO delivery_slots (slot_label,cutoff_time,max_orders,is_active) VALUES (?,?,?,?)', [label, cut, max, act]);
   res.json({ ok: true });
 }));
-r.patch('/slots/:id/close-today', wrap(async (req, res) => {
-  const out = await q('UPDATE delivery_slots SET closed_date=? WHERE id=?', [req.body.closed ? istNow().date : null, req.params.id]);
-  if (!out.affectedRows) throw new HttpError(404, 'Slot not found');
-  res.json({ ok: true });
-}));
-r.delete('/slots/:id', wrap(async (req, res) => {
-  const [slot] = await q('SELECT slot_label FROM delivery_slots WHERE id=?', [req.params.id]);
-  if (!slot) throw new HttpError(404, 'Slot not found');
-  const [{ c }] = await q('SELECT COUNT(*) c FROM orders WHERE delivery_slot=?', [slot.slot_label]);
-  if (c > 0) { await q('UPDATE delivery_slots SET is_active=0 WHERE id=?', [req.params.id]); return res.json({ ok: true, hidden: true, message: 'This slot has orders, so it was paused instead of deleted.' }); }
-  await q('DELETE FROM delivery_slots WHERE id=?', [req.params.id]); res.json({ ok: true });
-}));
+r.delete('/slots/:id', wrap(async (req, res) => { await q('DELETE FROM delivery_slots WHERE id=?', [req.params.id]); res.json({ ok: true }); }));
 
 /* ---------- Stock alerts ---------- */
 r.get('/stock-alerts', wrap(async (_req, res) => res.json(await q(

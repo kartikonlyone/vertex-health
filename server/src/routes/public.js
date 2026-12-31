@@ -30,24 +30,16 @@ async function getSettings(conn = null) {
 
 /* ---------- Delivery slot options (shared by store-config and order validation) ---------- */
 async function slotOptions(Q, now) {
-  // A rolling 30-day window keeps date-specific admin slots and recurring slots
-  // available in checkout without loading an unbounded calendar.
-  const dates = Array.from({ length: 31 }, (_, i) => addDays(now.date, i));
-  const slots = await Q('SELECT id,slot_label,cutoff_time,max_orders,available_date,allow_today,closed_date FROM delivery_slots WHERE is_active=1 ORDER BY cutoff_time');
+  const tomorrow = addDays(now.date, 1);
+  const slots = await Q('SELECT id,slot_label,cutoff_time,max_orders FROM delivery_slots WHERE is_active=1 ORDER BY cutoff_time');
   const booked = await Q(
-    `SELECT delivery_date d, delivery_slot l, COUNT(*) c FROM orders WHERE delivery_date IN (?) AND order_status NOT IN ('Cancelled','RTO') GROUP BY delivery_date, delivery_slot`, [dates]);
+    `SELECT delivery_date d, delivery_slot l, COUNT(*) c FROM orders WHERE delivery_date IN (?,?) AND order_status NOT IN ('Cancelled','RTO') GROUP BY delivery_date, delivery_slot`, [now.date, tomorrow]);
   const cnt = {}; booked.forEach((b) => { cnt[`${b.d}|${b.l}`] = Number(b.c); });
   const options = [];
-  for (const date of dates) {
-    for (const slot of slots) {
-      if (slot.available_date && slot.available_date !== date) continue;
-      if (slot.closed_date && slot.closed_date === date) continue;
-      if (date === now.date && now.time >= slot.cutoff_time && !slot.allow_today) continue;
-      const bookedCount = cnt[`${date}|${slot.slot_label}`] || 0;
-      options.push({ date, slot, booked: bookedCount, full: bookedCount >= Number(slot.max_orders) });
-    }
-  }
-  return { slots, options, cnt, tomorrow: dates[1], dates };
+  for (const s of slots) if (now.time < s.cutoff_time) options.push({ date: now.date, slot: s });
+  for (const s of slots) options.push({ date: tomorrow, slot: s });
+  options.forEach((o) => { o.booked = cnt[`${o.date}|${o.slot.slot_label}`] || 0; o.full = o.booked >= o.slot.max_orders; });
+  return { slots, options, cnt, tomorrow };
 }
 
 /* ---------- Store config ---------- */
@@ -71,7 +63,6 @@ r.get('/store-config', wrap(async (_req, res) => {
     server_time: now,
     tomorrow,
     next_slot: next ? { date: next.date, slot_id: next.slot.id } : null,
-    delivery_options: options.map((o) => ({ date: o.date, slot: o.slot, booked: o.booked, full: o.full })),
     slots: slots.map((sl) => ({ ...sl, booked_today: cnt[`${now.date}|${sl.slot_label}`] || 0, booked_tomorrow: cnt[`${tomorrow}|${sl.slot_label}`] || 0 })),
   });
 }));
@@ -261,10 +252,8 @@ r.post('/orders', wrap(async (req, res) => {
       const [slot] = await Q('SELECT * FROM delivery_slots WHERE id=? AND is_active=1 FOR UPDATE', [Number(b.slot_id)]);
       if (!slot) throw new HttpError(400, 'Please choose a delivery slot');
       const dd = String(b.delivery_date);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(dd) || dd < now.date || dd > addDays(now.date, 30)) throw new HttpError(400, 'Choose a delivery date within the next 30 days');
-      if (slot.available_date && slot.available_date !== dd) throw new HttpError(400, 'This delivery slot is not available on the selected date.');
-      if (slot.closed_date && slot.closed_date === dd) throw new HttpError(400, 'This slot is closed for the day. Please pick another slot.');
-      if (dd === now.date && now.time >= slot.cutoff_time && !slot.allow_today) throw new HttpError(400, 'This slot has closed for today. Please pick another slot.');
+      if (dd !== now.date && dd !== addDays(now.date, 1)) throw new HttpError(400, 'Delivery is available for today or tomorrow only');
+      if (dd === now.date && now.time >= slot.cutoff_time) throw new HttpError(400, 'This slot has closed for today. Please pick another slot.');
       const { options } = await slotOptions(Q, now);
       const chosen = options.find((o) => o.date === dd && o.slot.id === slot.id);
       if (!chosen || chosen.full) throw new HttpError(400, 'This slot is full. Please pick another slot.');
@@ -395,30 +384,6 @@ r.post('/customer/register', wrap(async (req, res) => {
   const id = (await q('INSERT INTO users (name,phone,password_hash) VALUES (?,?,?)', [name, phone, hash])).insertId;
   const user = { id, name, phone };
   res.status(201).json({ token: signCustomer(user), user: publicUser(user) });
-}));
-
-
-r.post('/customer/recover-with-order', wrap(async (req, res) => {
-  const phone = String(req.body?.phone || '');
-  const orderNumber = clean(req.body?.order_number, 20).toUpperCase();
-  const pincode = String(req.body?.pincode || '');
-  const next = String(req.body?.new_password || '');
-  if (!isPhone(phone) || !/^\d{6}$/.test(pincode) || !orderNumber || next.length < 6 || next.length > 72) {
-    throw new HttpError(400, 'Enter your 10-digit mobile number, previous order number, 6-digit delivery pincode and a password of at least 6 characters.');
-  }
-  const [u] = await q('SELECT id,reset_attempts,reset_locked_until,(reset_locked_until > NOW()) AS is_locked FROM users WHERE phone=?', [phone]);
-  const generic = 'We could not verify these details. Check your mobile number, order number and delivery pincode, then try again.';
-  if (!u) throw new HttpError(400, generic);
-  if (u.is_locked) throw new HttpError(429, 'Too many incorrect attempts. Please try again in one hour.');
-  const [owned] = await q('SELECT id FROM orders WHERE customer_phone=? AND order_number=? AND pincode=? LIMIT 1', [phone, orderNumber, pincode]);
-  if (!owned) {
-    const attempts = Number(u.reset_attempts || 0) + 1;
-    await q('UPDATE users SET reset_attempts=?, reset_locked_until=IF(? >= 5, DATE_ADD(NOW(), INTERVAL 1 HOUR), reset_locked_until) WHERE id=?', [attempts, attempts, u.id]);
-    throw new HttpError(attempts >= 5 ? 429 : 400, attempts >= 5 ? 'Too many incorrect attempts. Please try again in one hour.' : generic);
-  }
-  const hash = await bcrypt.hash(next, 10);
-  await q('UPDATE users SET password_hash=?, reset_attempts=0, reset_locked_until=NULL WHERE id=?', [hash, u.id]);
-  res.json({ ok: true, message: 'Password updated. You can now sign in with your new password.' });
 }));
 
 r.post('/customer/login', wrap(async (req, res) => {
