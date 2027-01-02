@@ -104,13 +104,13 @@ export default function CartDrawer({ config, products, onRefresh }) {
         items: items.map((i) => ({ product_id: i.product.id, qty: i.qty })),
       });
       // Meta Pixel: Purchase event on confirmed order
-      trackEvent('Purchase', {
+      if (!o?.duplicate) trackEvent('Purchase', {   // a retried double-click returns the same order: count it once
         content_ids: items.map((i) => String(i.product.id)),
         content_type: 'product',
         num_items: totals.count,
         value: Number(o?.total_payable ?? total ?? 0),
         currency: 'INR',
-      });
+      }, o?.order_number);
       auth.rememberPhone(form.phone); auth.verify(form.phone).catch(() => {});
       idemKey.current = newKey();            // next checkout gets a fresh key
       cart.clear(); setCoupon(null); setCode(''); setDone(o); onRefresh();

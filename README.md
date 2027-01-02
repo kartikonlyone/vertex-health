@@ -68,3 +68,20 @@ Default admin login: `admin` / `ChangeMe@123`. Change it in `server/.env`. If a 
 - The "VIP member check" by phone number (your original requirement) lets anyone who knows a member's number see member prices.
 - Medical devices may need a drug / device sale licence, and buying from a retail chemist for resale needs proper wholesale bills. Check with a CA / drug inspector.
 - GST invoice is not generated (bills are "order summary / estimate receipts").
+
+
+## Update: self-service password recovery, delivery slots, dispatch board
+**Forgot password, done by the customer (free, no admin needed).**
+Login screen > *Forgot password?* offers two ways:
+1. **Email code:** a 6-digit code (valid 15 minutes, 5 tries, max 3 emails per number per hour) is emailed to the recovery email saved in the account. Customers add the email when they create the account, or later in My Account ("Add a recovery email").
+2. **Order details:** for customers without an email: mobile number + a previous order number + that order's delivery pincode (5 wrong tries lock the number for an hour).
+After the reset the customer is signed in automatically. *Change password* is in My Account. Old passwords are never stored in readable form, so they cannot be re-sent; a new one is always set.
+Setup for email (free): create a Brevo account, verify a sender email, create an API key, then set `BREVO_API_KEY`, `MAIL_FROM_EMAIL`, `MAIL_FROM_NAME` on Render. Without them the Email tab is switched off and the Order-details method still works.
+The admin "Reset login" button in Members stays as an emergency tool only.
+
+**Delivery slots (Admin > Settings).** Structured form (name, from, to, order cutoff, max orders), live label preview, quick presets, per-slot Today / Tomorrow booking bars, Edit, Duplicate, Pause / Resume, *Close for today* (opens again tomorrow) and delete protection (a slot with orders is only paused).
+*Why a new slot sometimes showed only for tomorrow:* a slot is offered for today only while its **cutoff time is still in the future**. The form now says this clearly and offers a one-click fix. For extra or special slots use **One day only**: pick today or tomorrow, it appears just for that date and expires by itself.
+
+**Dispatch & Orders board.** Compact rows instead of big cards: search (order no., name, phone), Today / Tomorrow / any date, status tabs with live counts, slot pills with counts, one-click next step (Pack, Dispatch, Delivered, Collect payment), bulk *Mark Packed / Out for Delivery*, group-by-area for routes, expandable details with every action.
+
+**Your own additions are kept:** Meta Pixel (`client/public/fbevents.js`, events in the cart / product code), Search Console tag, and the TiDB SSL setting in `server/src/db.js`. Small safe tweaks: the Pixel debug log only prints in development, tracking can never break the store, and Purchase is sent with the order number as `eventID` and only once per order.

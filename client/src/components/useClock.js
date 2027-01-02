@@ -20,18 +20,16 @@ export function useClock(config) {
 // Build selectable slots: today's remaining + tomorrow's
 export function buildSlotOptions(config, clock) {
   if (!config) return [];
+  const out = [];
   const today = clock.date || config.server_time.date;
-  const rows = Array.isArray(config.delivery_options) ? config.delivery_options : [];
-  return rows.map((o) => {
-    const date = o.date;
-    const diff = Math.round((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000);
-    const day = diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${date}T00:00:00Z`));
-    const booked = Number(o.booked || 0);
-    const max = Number(o.slot.max_orders || 0);
-    const isToday = date === today;
-    if (isToday && clock.time >= o.slot.cutoff_time && !o.slot.allow_today) return null;
-    return { key: `${date}|${o.slot.id}`, date, day, slot: o.slot, full: !!o.full || booked >= max, left: Math.max(0, max - booked) };
-  }).filter(Boolean);
+  const tomorrow = config.tomorrow;
+  for (const s of config.slots) {
+    if (today === config.server_time.date && clock.time < s.cutoff_time && !s.closed_today && (!s.slot_date || s.slot_date === today))
+      out.push({ key: `${today}|${s.id}`, date: today, day: 'Today', slot: s, full: s.booked_today >= s.max_orders, left: s.max_orders - s.booked_today });
+  }
+  for (const s of config.slots.filter((x) => !x.slot_date || x.slot_date === tomorrow))
+    out.push({ key: `${tomorrow}|${s.id}`, date: tomorrow, day: 'Tomorrow', slot: s, full: s.booked_tomorrow >= s.max_orders, left: s.max_orders - s.booked_tomorrow });
+  return out;
 }
 
 export function countdownTo(cutoff, time) {

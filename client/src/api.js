@@ -31,7 +31,11 @@ export const api = {
   customerOrders: (phone, token) => request(`/orders/customer/${phone}`, { token }),
   customerLogin: (phone, password) => request('/customer/login', { method: 'POST', body: { phone, password } }),
   customerRegister: (b) => request('/customer/register', { method: 'POST', body: b }),
+  customerForgot: (phone) => request('/customer/forgot', { method: 'POST', body: { phone } }),
+  customerReset: (b) => request('/customer/reset-password', { method: 'POST', body: b }),
   customerRecoverWithOrder: (b) => request('/customer/recover-with-order', { method: 'POST', body: b }),
+  customerChangePassword: (b, token) => request('/customer/change-password', { method: 'POST', body: b, token }),
+  customerSetEmail: (b, token) => request('/customer/email', { method: 'POST', body: b, token }),
   bill: (orderNumber, token) => request(`/bill/${encodeURIComponent(orderNumber)}/${encodeURIComponent(token)}`),
   // admin
   admin: (token) => ({

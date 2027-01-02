@@ -74,9 +74,13 @@ export const planDuration = (days) => (days % 365 === 0 ? `${days / 365} year${d
 export const newKey = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => ((Math.random() * 16) | 0).toString(16)));
 
 // ---------- Meta Pixel tracking ----------
-export const trackEvent = (eventName, params = {}) => {
-  console.log('[Pixel]', eventName, params, typeof window.fbq);
-  if (typeof window !== 'undefined' && typeof window.fbq === 'function') {
-    window.fbq('track', eventName, params);
-  }
+// Meta Pixel. eventID (e.g. the order number) lets Meta ignore a duplicate of the same event.
+export const trackEvent = (eventName, params = {}, eventID) => {
+  try {
+    if (import.meta.env.DEV) console.log('[Pixel]', eventName, params, typeof window.fbq);
+    if (typeof window !== 'undefined' && typeof window.fbq === 'function') {
+      if (eventID) window.fbq('track', eventName, params, { eventID });
+      else window.fbq('track', eventName, params);
+    }
+  } catch { /* tracking must never break the store */ }
 };

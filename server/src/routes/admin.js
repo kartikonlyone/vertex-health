@@ -133,14 +133,32 @@ r.delete('/products/:id', wrap(async (req, res) => {
 
 /* ---------- Orders ---------- */
 const STATUSES = ['Pending', 'Packed', 'Out for Delivery', 'Delivered', 'Cancelled', 'RTO'];
-r.get('/orders', wrap(async (req, res) => {
-  const { status, date, slot, sort, search } = req.query;
+// shared filter builder for the orders list and the summary counts
+function orderFilter(query, { skip = [] } = {}) {
+  const { status, date, slot, q: search } = query;
   const where = ['1=1']; const params = [];
-  const term = String(search || '').trim();
-  if (term) { where.push('(order_number LIKE ? OR customer_name LIKE ? OR customer_phone LIKE ?)'); const like = `%${term}%`; params.push(like, like, like); }
-  if (status && status !== 'All') { where.push('order_status=?'); params.push(status); }
+  if (!skip.includes('status') && status && status !== 'All') { where.push('order_status=?'); params.push(status); }
   if (date) { where.push('delivery_date=?'); params.push(date); }
-  if (slot && slot !== 'All') { where.push('delivery_slot=?'); params.push(slot); }
+  if (!skip.includes('slot') && slot && slot !== 'All') { where.push('delivery_slot=?'); params.push(slot); }
+  const term = clean(search, 60).replace(/[%_\\]/g, (m) => '\\' + m);
+  if (term) { where.push('(order_number LIKE ? OR customer_name LIKE ? OR customer_phone LIKE ?)'); params.push(`%${term}%`, `%${term}%`, `%${term}%`); }
+  return { where, params };
+}
+
+// counts for the status tabs and slot pills of the Orders page
+r.get('/orders/summary', wrap(async (req, res) => {
+  const st = orderFilter(req.query, { skip: ['status'] });
+  const rows = await q(`SELECT order_status s, COUNT(*) c FROM orders WHERE ${st.where.join(' AND ')} GROUP BY order_status`, st.params);
+  const status = { All: 0, Pending: 0, Packed: 0, 'Out for Delivery': 0, Delivered: 0, Cancelled: 0, RTO: 0 };
+  rows.forEach((x) => { status[x.s] = Number(x.c); status.All += Number(x.c); });
+  const sl = orderFilter(req.query, { skip: ['slot'] });
+  const slots = (await q(`SELECT delivery_slot label, COUNT(*) c FROM orders WHERE ${sl.where.join(' AND ')} GROUP BY delivery_slot`, sl.params)).map((x) => ({ label: x.label, count: Number(x.c) }));
+  res.json({ status, slots });
+}));
+
+r.get('/orders', wrap(async (req, res) => {
+  const { sort } = req.query;
+  const { where, params } = orderFilter(req.query);
   const order = sort === 'landmark' ? 'landmark, pincode, id' : sort === 'pincode' ? 'pincode, landmark, id' : 'id DESC';
   const paged = !!req.query.page; let total = 0, pages = 1, page = 1, orders;
   if (paged) {
@@ -154,6 +172,17 @@ r.get('/orders', wrap(async (req, res) => {
     orders.forEach((o) => { o.items = its.filter((i) => i.order_id === o.id); });
   }
   res.json(paged ? { items: orders, total, page, pages } : orders);
+}));
+
+// Bulk dispatch steps: Pending -> Packed -> Out for Delivery for many orders at once (Delivered needs cost + payment, so it stays one by one)
+r.patch('/orders/bulk', wrap(async (req, res) => {
+  const ids = [...new Set((Array.isArray(req.body.ids) ? req.body.ids : []).map(Number).filter(Boolean))].slice(0, 100);
+  const status = req.body.order_status;
+  const from = { Packed: ['Pending'], 'Out for Delivery': ['Pending', 'Packed'] }[status];
+  if (!from) throw new HttpError(400, 'Bulk update supports Packed and Out for Delivery only');
+  if (!ids.length) throw new HttpError(400, 'Select at least one order');
+  const out = await q(`UPDATE orders SET order_status=? WHERE id IN (?) AND order_status IN (?)`, [status, ids, from]);
+  res.json({ ok: true, updated: out.affectedRows, skipped: ids.length - out.affectedRows });
 }));
 
 r.patch('/orders/:id', wrap(async (req, res) => {
@@ -344,47 +373,48 @@ r.patch('/reviews/:id', wrap(async (req, res) => {
 r.delete('/reviews/:id', wrap(async (req, res) => { await q('DELETE FROM reviews WHERE id=?', [req.params.id]); res.json({ ok: true }); }));
 
 /* ---------- Slots ---------- */
-r.get('/slots', wrap(async (_req, res) => res.json(await q(
-  `SELECT s.*,
-    (SELECT COUNT(*) FROM orders o WHERE o.delivery_slot=s.slot_label AND o.delivery_date=CURDATE() AND o.order_status NOT IN ('Cancelled','RTO')) booked_today,
-    (SELECT COUNT(*) FROM orders o WHERE o.delivery_slot=s.slot_label AND o.delivery_date=DATE_ADD(CURDATE(), INTERVAL 1 DAY) AND o.order_status NOT IN ('Cancelled','RTO')) booked_tomorrow
-   FROM delivery_slots s ORDER BY s.available_date IS NULL, s.available_date, s.cutoff_time`))));
+r.get('/slots', wrap(async (_req, res) => {
+  const rows = await q(
+    `SELECT s.*, (s.closed_date = CURDATE()) closed_today,
+       (SELECT COUNT(*) FROM orders o WHERE o.delivery_slot=s.slot_label AND o.delivery_date=CURDATE() AND o.order_status NOT IN ('Cancelled','RTO')) booked_today,
+       (SELECT COUNT(*) FROM orders o WHERE o.delivery_slot=s.slot_label AND o.delivery_date=DATE_ADD(CURDATE(), INTERVAL 1 DAY) AND o.order_status NOT IN ('Cancelled','RTO')) booked_tomorrow,
+       (SELECT COUNT(*) FROM orders o WHERE o.delivery_slot=s.slot_label) total_orders
+     FROM delivery_slots s ORDER BY s.cutoff_time, s.id`);
+  res.json(rows.map((x) => ({ ...x, closed_today: !!x.closed_today, booked_today: Number(x.booked_today), booked_tomorrow: Number(x.booked_tomorrow), total_orders: Number(x.total_orders) })));
+}));
 r.post('/slots', wrap(async (req, res) => {
-  const { id, slot_label, cutoff_time, max_orders, is_active, available_date, allow_today } = req.body;
+  const { id, slot_label, cutoff_time, max_orders, is_active } = req.body;
+  const slotDate = /^\d{4}-\d{2}-\d{2}$/.test(req.body.slot_date || '') ? req.body.slot_date : null;   // empty = repeats every day
+  if (slotDate && slotDate < istNow().date) throw new HttpError(400, 'The date of a one-day slot cannot be in the past');
   const label = clean(slot_label, 100);
-  if (!label || !/^\d{2}:\d{2}(:\d{2})?$/.test(cutoff_time || '')) throw new HttpError(400, 'Slot label and cutoff time (HH:MM) are required');
-  const [hour, minute] = String(cutoff_time).split(':').map(Number);
-  if (hour > 23 || minute > 59) throw new HttpError(400, 'Enter a valid cutoff time');
+  if (!label) throw new HttpError(400, 'Slot name is required');
+  if (!/^\d{2}:\d{2}(:\d{2})?$/.test(cutoff_time || '')) throw new HttpError(400, 'Cutoff time is required (HH:MM)');
   const cut = cutoff_time.length === 5 ? `${cutoff_time}:00` : cutoff_time;
   const max = Math.floor(Number(max_orders));
   if (!(max >= 1 && max <= 500)) throw new HttpError(400, 'Max orders per day must be between 1 and 500');
   const act = is_active === false || is_active === 0 ? 0 : 1;
-  const date = available_date || null;
-  if (date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < istNow().date || date > addDays(istNow().date, 30))) throw new HttpError(400, 'Choose a delivery date within the next 30 days');
-  const [duplicate] = await q('SELECT id FROM delivery_slots WHERE slot_label=? AND id<>? LIMIT 1', [label, Number(id) || 0]);
-  if (duplicate) throw new HttpError(409, 'Slot names must be unique because order records store the slot name.');
+  const [dup] = await q('SELECT id FROM delivery_slots WHERE LOWER(slot_label)=LOWER(?) AND id<>?', [label, Number(id) || 0]);
+  if (dup) throw new HttpError(400, 'A slot with this name and time already exists. For a one-day slot use a different name, for example "Special evening".');
   if (id) {
     const [old] = await q('SELECT slot_label FROM delivery_slots WHERE id=?', [id]);
     if (!old) throw new HttpError(404, 'Slot not found');
-    await q('UPDATE delivery_slots SET slot_label=?,cutoff_time=?,max_orders=?,is_active=?,available_date=?,allow_today=? WHERE id=?',
-      [label, cut, max, act, date, allow_today ? 1 : 0, id]);
+    await q('UPDATE delivery_slots SET slot_label=?,cutoff_time=?,max_orders=?,is_active=?,slot_date=? WHERE id=?', [label, cut, max, act, slotDate, id]);
+    // orders store the slot label: keep upcoming orders attached to the renamed slot so capacity counts and picking lists stay correct
     if (old.slot_label !== label) await q('UPDATE orders SET delivery_slot=? WHERE delivery_slot=? AND delivery_date >= CURDATE()', [label, old.slot_label]);
-  } else {
-    await q('INSERT INTO delivery_slots (slot_label,cutoff_time,max_orders,is_active,available_date,allow_today) VALUES (?,?,?,?,?,?)',
-      [label, cut, max, act, date, allow_today ? 1 : 0]);
-  }
+  } else await q('INSERT INTO delivery_slots (slot_label,cutoff_time,max_orders,is_active,slot_date) VALUES (?,?,?,?,?)', [label, cut, max, act, slotDate]);
   res.json({ ok: true });
 }));
+// "Close for today": the slot disappears from checkout for today only and opens again tomorrow
 r.patch('/slots/:id/close-today', wrap(async (req, res) => {
-  const out = await q('UPDATE delivery_slots SET closed_date=? WHERE id=?', [req.body.closed ? istNow().date : null, req.params.id]);
+  const out = await q('UPDATE delivery_slots SET closed_date = ? WHERE id=?', [req.body.closed ? istNow().date : null, req.params.id]);
   if (!out.affectedRows) throw new HttpError(404, 'Slot not found');
   res.json({ ok: true });
 }));
 r.delete('/slots/:id', wrap(async (req, res) => {
-  const [slot] = await q('SELECT slot_label FROM delivery_slots WHERE id=?', [req.params.id]);
-  if (!slot) throw new HttpError(404, 'Slot not found');
-  const [{ c }] = await q('SELECT COUNT(*) c FROM orders WHERE delivery_slot=?', [slot.slot_label]);
-  if (c > 0) { await q('UPDATE delivery_slots SET is_active=0 WHERE id=?', [req.params.id]); return res.json({ ok: true, hidden: true, message: 'This slot has orders, so it was paused instead of deleted.' }); }
+  const [s] = await q('SELECT slot_label FROM delivery_slots WHERE id=?', [req.params.id]);
+  if (!s) throw new HttpError(404, 'Slot not found');
+  const [{ c }] = await q('SELECT COUNT(*) c FROM orders WHERE delivery_slot=?', [s.slot_label]);
+  if (c > 0) { await q('UPDATE delivery_slots SET is_active=0 WHERE id=?', [req.params.id]); return res.json({ ok: true, hidden: true, message: 'This slot has past orders, so it was paused instead of deleted.' }); }
   await q('DELETE FROM delivery_slots WHERE id=?', [req.params.id]); res.json({ ok: true });
 }));
 

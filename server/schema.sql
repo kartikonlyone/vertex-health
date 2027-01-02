@@ -11,8 +11,10 @@ CREATE TABLE IF NOT EXISTS users (
   name VARCHAR(120) NOT NULL,
   phone CHAR(10) NOT NULL UNIQUE,
   password_hash VARCHAR(100) NULL,
+  email VARCHAR(120) NULL,
+  reset_code_hash CHAR(64) NULL,
+  reset_code_expires DATETIME NULL,
   reset_attempts INT NOT NULL DEFAULT 0,
-  reset_locked_until DATETIME NULL,
   address VARCHAR(500) NULL,
   landmark VARCHAR(200) NULL,
   pincode CHAR(6) NULL,
@@ -49,9 +51,8 @@ CREATE TABLE IF NOT EXISTS delivery_slots (
   cutoff_time TIME NOT NULL,
   max_orders INT NOT NULL DEFAULT 30,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
-  available_date DATE NULL,
-  allow_today BOOLEAN NOT NULL DEFAULT FALSE,
-  closed_date DATE NULL
+  closed_date DATE NULL,
+  slot_date DATE NULL
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS membership_plans (

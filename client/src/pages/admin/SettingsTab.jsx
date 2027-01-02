@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Pager, Spinner, toast, usePaged } from '../../components/ui';
+import SlotsManager from './SlotsManager';
 import { fmtDate, hhmm, inr } from '../../utils';
 
 const Section = ({ title, children, action }) => <section className="card p-4"><div className="mb-3 flex items-center justify-between"><h2 className="text-sm font-bold">{title}</h2>{action}</div>{children}</section>;
@@ -8,7 +9,7 @@ const Section = ({ title, children, action }) => <section className="card p-4"><
 export default function SettingsTab({ A }) {
   return (
     <div className="space-y-5"><h1 className="text-xl font-extrabold">Delivery Slots, Marketing & Store Settings</h1>
-      <div className="grid gap-5 xl:grid-cols-2"><StoreSettings A={A} /><div className="space-y-5"><PlansManager A={A} /><Slots A={A} /></div><Coupons A={A} /><Expenses A={A} /></div></div>
+      <div className="grid gap-5 xl:grid-cols-2"><StoreSettings A={A} /><div className="space-y-5"><PlansManager A={A} /><SlotsManager A={A} /></div><Coupons A={A} /><Expenses A={A} /></div></div>
   );
 }
 
@@ -77,46 +78,6 @@ function PlansManager({ A }) {
         <input className="input sm:col-span-2" placeholder="Badge" value={n.badge} maxLength={30} onChange={(e) => setN({ ...n, badge: e.target.value })} />
         <button className="btn-primary col-span-2 sm:col-span-2"><Plus size={15} />Add</button>
       </form>
-    </Section>
-  );
-}
-
-function Slots({ A }) {
-  const empty = () => ({ id: null, slot_label: '', cutoff_time: '09:30', max_orders: 30, available_date: '', allow_today: false, is_active: true });
-  const [rows, setRows] = useState(null); const [n, setN] = useState(empty); const [editing, setEditing] = useState(false); const [busy, setBusy] = useState(false);
-  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-  const maxDate = new Date(Date.parse(`${today}T00:00:00Z`) + 30 * 86400000).toISOString().slice(0, 10);
-  const load = () => A.get('/slots').then(setRows).catch((e) => toast(e.message, 'err'));
-  useEffect(() => { load(); }, []); // eslint-disable-line
-  const save = async (e) => {
-    e.preventDefault(); setBusy(true);
-    try {
-      await A.post('/slots', { ...n, available_date: n.available_date || null, max_orders: Number(n.max_orders) });
-      toast(n.id ? 'Delivery slot updated' : 'Delivery slot added'); setN(empty()); setEditing(false); load();
-    } catch (er) { toast(er.message, 'err'); } finally { setBusy(false); }
-  };
-  const edit = (s) => { setN({ id: s.id, slot_label: s.slot_label, cutoff_time: String(s.cutoff_time).slice(0, 5), max_orders: s.max_orders, available_date: s.available_date || '', allow_today: !!s.allow_today, is_active: !!s.is_active }); setEditing(true); };
-  const toggle = async (s) => { try { await A.post('/slots', { ...s, cutoff_time: String(s.cutoff_time).slice(0, 5), is_active: !s.is_active }); load(); } catch (e) { toast(e.message, 'err'); } };
-  const closeToday = async (s) => { try { await A.patch(`/slots/${s.id}/close-today`, { closed: s.closed_date !== today }); toast(s.closed_date === today ? 'Slot reopened for today' : 'Slot closed for today'); load(); } catch (e) { toast(e.message, 'err'); } };
-  const del = async (s) => { if (!confirm('Delete this slot? Existing orders will be kept safe.')) return; try { const r = await A.del(`/slots/${s.id}`); toast(r.message || 'Slot deleted'); load(); } catch (e) { toast(e.message, 'err'); } };
-  return (
-    <Section title="Delivery slots" action={!editing && <button onClick={() => { setN(empty()); setEditing(true); }} className="btn-primary !px-3 !py-2 text-xs"><Plus size={14} />Add slot</button>}>
-      <p className="mb-3 text-xs text-slate-500">Create recurring slots or a slot for a specific date. You can publish a same-day slot even after its usual cutoff when you intentionally enable the override.</p>
-      {!rows ? <Spinner /> : <ul className="mb-3 space-y-2">{rows.map((s) => <li key={s.id} className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-sm">
-        <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><div className="font-semibold">{s.slot_label}</div><div className="text-xs text-slate-500">Cutoff {hhmm(s.cutoff_time)} · max {s.max_orders}/day{s.available_date ? ` · ${s.available_date === today ? 'Today only' : `Date: ${fmtDate(s.available_date)}`}` : ' · Recurring'}</div>
-          <div className="mt-1 flex flex-wrap gap-2 text-[11px]"><span className="rounded-full bg-white px-2 py-1">Today: {s.booked_today || 0}/{s.max_orders}</span><span className="rounded-full bg-white px-2 py-1">Tomorrow: {s.booked_tomorrow || 0}/{s.max_orders}</span>{s.allow_today && <span className="rounded-full bg-amber-100 px-2 py-1 text-amber-800">Same-day override</span>}</div>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5"><button onClick={() => toggle(s)} className={`chip ${s.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}`}>{s.is_active ? 'Active' : 'Paused'}</button>
-          <button onClick={() => closeToday(s)} className={`chip ${s.closed_date === today ? 'bg-rose-100 text-rose-700' : 'bg-white text-slate-600'}`}>{s.closed_date === today ? 'Reopen today' : 'Close today'}</button>
-          <button onClick={() => edit(s)} className="rounded-lg p-2 text-slate-600 hover:bg-white" aria-label="Edit slot">Edit</button><button onClick={() => del(s)} className="rounded-lg p-2 text-rose-600 hover:bg-white" aria-label="Delete slot"><Trash2 size={15} /></button>
-        </div></div></li>)}</ul>}
-      {editing && <form onSubmit={save} className="space-y-2 rounded-xl border border-brand/20 bg-brand-50/40 p-3">
-        <div className="flex items-center justify-between"><b className="text-sm">{n.id ? 'Edit delivery slot' : 'Create delivery slot'}</b><button type="button" onClick={() => { setEditing(false); setN(empty()); }} className="text-xs text-slate-500 underline">Cancel</button></div>
-        <input className="input" required maxLength={100} placeholder="e.g. Evening (6 PM - 9 PM)" value={n.slot_label} onChange={(e) => setN({ ...n, slot_label: e.target.value })} />
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3"><div><label className="label">Order cutoff</label><input type="time" className="input" required value={n.cutoff_time} onChange={(e) => setN({ ...n, cutoff_time: e.target.value })} /></div><div><label className="label">Max orders / day</label><input type="number" min="1" max="500" className="input" required value={n.max_orders} onChange={(e) => setN({ ...n, max_orders: e.target.value })} /></div><div><label className="label">Available date</label><input type="date" min={today} max={maxDate} className="input" value={n.available_date} onChange={(e) => setN({ ...n, available_date: e.target.value })} /><p className="mt-1 text-[10px] text-slate-500">Blank = recurring</p></div></div>
-        <label className="flex items-start gap-2 rounded-lg bg-white p-2 text-xs"><input type="checkbox" className="mt-0.5" checked={n.allow_today} onChange={(e) => setN({ ...n, allow_today: e.target.checked })} /><span><b>Allow orders today even if cutoff has passed</b><span className="block text-slate-500">Use only when you can still fulfil this delivery slot today.</span></span></label>
-        <button disabled={busy || !n.slot_label.trim()} className="btn-primary w-full">{busy ? 'Saving…' : n.id ? 'Save changes' : 'Add delivery slot'}</button>
-      </form>}
     </Section>
   );
 }

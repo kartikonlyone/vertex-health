@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { q, tx, newToken } from '../db.js';
+import crypto from 'crypto';
 import { requireCustomer, signCustomer } from '../auth.js';
+import { mailConfigured, sendMail } from '../mailer.js';
 import {
   HttpError, wrap, istNow, addDays, isPhone, isPincode, clean, money, parseJSON,
   isActiveMember, calcCoupon, deliveryFee,
@@ -30,24 +32,17 @@ async function getSettings(conn = null) {
 
 /* ---------- Delivery slot options (shared by store-config and order validation) ---------- */
 async function slotOptions(Q, now) {
-  // A rolling 30-day window keeps date-specific admin slots and recurring slots
-  // available in checkout without loading an unbounded calendar.
-  const dates = Array.from({ length: 31 }, (_, i) => addDays(now.date, i));
-  const slots = await Q('SELECT id,slot_label,cutoff_time,max_orders,available_date,allow_today,closed_date FROM delivery_slots WHERE is_active=1 ORDER BY cutoff_time');
+  const tomorrow = addDays(now.date, 1);
+  // a slot with slot_date is a one-day slot: offered only on that date, then it expires by itself
+  const slots = (await Q('SELECT id,slot_label,cutoff_time,max_orders,closed_date,slot_date FROM delivery_slots WHERE is_active=1 AND (slot_date IS NULL OR slot_date >= ?) ORDER BY cutoff_time', [now.date])).map(({ closed_date, ...s }) => ({ ...s, closed_today: closed_date === now.date }));
   const booked = await Q(
-    `SELECT delivery_date d, delivery_slot l, COUNT(*) c FROM orders WHERE delivery_date IN (?) AND order_status NOT IN ('Cancelled','RTO') GROUP BY delivery_date, delivery_slot`, [dates]);
+    `SELECT delivery_date d, delivery_slot l, COUNT(*) c FROM orders WHERE delivery_date IN (?,?) AND order_status NOT IN ('Cancelled','RTO') GROUP BY delivery_date, delivery_slot`, [now.date, tomorrow]);
   const cnt = {}; booked.forEach((b) => { cnt[`${b.d}|${b.l}`] = Number(b.c); });
   const options = [];
-  for (const date of dates) {
-    for (const slot of slots) {
-      if (slot.available_date && slot.available_date !== date) continue;
-      if (slot.closed_date && slot.closed_date === date) continue;
-      if (date === now.date && now.time >= slot.cutoff_time && !slot.allow_today) continue;
-      const bookedCount = cnt[`${date}|${slot.slot_label}`] || 0;
-      options.push({ date, slot, booked: bookedCount, full: bookedCount >= Number(slot.max_orders) });
-    }
-  }
-  return { slots, options, cnt, tomorrow: dates[1], dates };
+  for (const s of slots) if (now.time < s.cutoff_time && !s.closed_today && (!s.slot_date || s.slot_date === now.date)) options.push({ date: now.date, slot: s });   // closed-for-today and other-day slots are not offered
+  for (const s of slots) if (!s.slot_date || s.slot_date === tomorrow) options.push({ date: tomorrow, slot: s });
+  options.forEach((o) => { o.booked = cnt[`${o.date}|${o.slot.slot_label}`] || 0; o.full = o.booked >= o.slot.max_orders; });
+  return { slots, options, cnt, tomorrow };
 }
 
 /* ---------- Store config ---------- */
@@ -67,11 +62,11 @@ r.get('/store-config', wrap(async (_req, res) => {
     free_delivery_min: s.free_delivery_min,
     member_free_delivery_min: s.member_free_delivery_min,
     min_order_value: s.min_order_value,
+    email_recovery: mailConfigured(),
     plans: await listPlans(),
     server_time: now,
     tomorrow,
     next_slot: next ? { date: next.date, slot_id: next.slot.id } : null,
-    delivery_options: options.map((o) => ({ date: o.date, slot: o.slot, booked: o.booked, full: o.full })),
     slots: slots.map((sl) => ({ ...sl, booked_today: cnt[`${now.date}|${sl.slot_label}`] || 0, booked_tomorrow: cnt[`${tomorrow}|${sl.slot_label}`] || 0 })),
   });
 }));
@@ -261,10 +256,10 @@ r.post('/orders', wrap(async (req, res) => {
       const [slot] = await Q('SELECT * FROM delivery_slots WHERE id=? AND is_active=1 FOR UPDATE', [Number(b.slot_id)]);
       if (!slot) throw new HttpError(400, 'Please choose a delivery slot');
       const dd = String(b.delivery_date);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(dd) || dd < now.date || dd > addDays(now.date, 30)) throw new HttpError(400, 'Choose a delivery date within the next 30 days');
-      if (slot.available_date && slot.available_date !== dd) throw new HttpError(400, 'This delivery slot is not available on the selected date.');
+      if (dd !== now.date && dd !== addDays(now.date, 1)) throw new HttpError(400, 'Delivery is available for today or tomorrow only');
+      if (dd === now.date && now.time >= slot.cutoff_time) throw new HttpError(400, 'This slot has closed for today. Please pick another slot.');
       if (slot.closed_date && slot.closed_date === dd) throw new HttpError(400, 'This slot is closed for the day. Please pick another slot.');
-      if (dd === now.date && now.time >= slot.cutoff_time && !slot.allow_today) throw new HttpError(400, 'This slot has closed for today. Please pick another slot.');
+      if (slot.slot_date && slot.slot_date !== dd) throw new HttpError(400, 'This slot is not available on the chosen date. Please pick another slot.');
       const { options } = await slotOptions(Q, now);
       const chosen = options.find((o) => o.date === dd && o.slot.id === slot.id);
       if (!chosen || chosen.full) throw new HttpError(400, 'This slot is full. Please pick another slot.');
@@ -366,18 +361,34 @@ r.get('/orders/customer/:phone', requireCustomer, wrap(async (req, res) => {
   if (!isPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit mobile number');
   if (phone !== req.customer.phone) throw new HttpError(403, 'You can only view your own orders');
   const now = istNow();
-  const [u] = await q('SELECT id,name,phone,address,landmark,pincode,is_member,membership_plan,membership_expiry FROM users WHERE phone=?', [phone]);
+  const [u] = await q('SELECT id,name,phone,email,address,landmark,pincode,is_member,membership_plan,membership_expiry FROM users WHERE phone=?', [phone]);
   const orders = await attachItems(q, await q(`SELECT ${PUBLIC_ORDER_COLS} FROM orders WHERE customer_phone=? ORDER BY id DESC LIMIT 50`, [phone]));
   const [pend] = await q(`SELECT plan_name, duration_days FROM memberships WHERE user_id=? AND status='Pending' ORDER BY id DESC LIMIT 1`, [u?.id || 0]);
-  res.json({ profile: u ? { ...u, is_member: isActiveMember(u, now.date), pending_plan: pend || null } : null, orders });
+  res.json({ profile: u ? { ...u, email: undefined, email_masked: maskEmail(u.email), is_member: isActiveMember(u, now.date), pending_plan: pend || null } : null, orders });
 }));
 
 /* ---------- Customer accounts: register / login (phone + password) ---------- */
-const publicUser = (u) => ({ id: u.id, name: u.name, phone: u.phone, address: u.address, landmark: u.landmark, pincode: u.pincode });
+const EMAIL_RE = /^[^\s@,;]{1,64}@[^\s@,;]+\.[A-Za-z]{2,}$/;
+const cleanEmail = (e) => String(e ?? '').trim().toLowerCase().slice(0, 120);
+const maskEmail = (e) => { if (!e) return null; const [n, d] = e.split('@'); return `${n.slice(0, 1)}${'*'.repeat(Math.max(2, Math.min(5, n.length - 1)))}@${d}`; };
+const publicUser = (u) => ({ id: u.id, name: u.name, phone: u.phone, address: u.address, landmark: u.landmark, pincode: u.pincode, email_masked: maskEmail(u.email) });
+
+// small in-memory attempt limiter (per phone number); the IP-level limiter in index.js sits on top of it
+const limiter = (max, windowMs) => {
+  const m = new Map();
+  const live = (k) => { const e = m.get(k); if (e && e.reset > Date.now()) return e; m.delete(k); return null; };
+  return { blocked: (k) => (live(k)?.n || 0) >= max, hit: (k) => { const e = live(k) || { n: 0, reset: Date.now() + windowMs }; e.n++; m.set(k, e); }, clear: (k) => m.delete(k) };
+};
+const sendLimit = limiter(3, 60 * 60 * 1000);       // max 3 reset e-mails per phone number per hour
+const orderRecoverLimit = limiter(5, 60 * 60 * 1000); // max 5 wrong tries per phone number per hour
+const codeHash = (uid, code) => crypto.createHmac('sha256', process.env.JWT_SECRET || 'dev-secret').update(`${uid}:${code}`).digest('hex');
+const okPassword = (p) => { const s = String(p ?? ''); if (s.length < 6 || s.length > 72) throw new HttpError(400, 'Password must be 6 to 72 characters'); return s; };
 
 r.post('/customer/register', wrap(async (req, res) => {
   const { phone, password, order_number } = req.body || {};
   const name = clean(req.body?.name, 120);
+  const email = cleanEmail(req.body?.email);
+  if (email && !EMAIL_RE.test(email)) throw new HttpError(400, 'Enter a valid email address (or leave it empty)');
   if (!isPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit mobile number');
   if (name.length < 2) throw new HttpError(400, 'Please enter your name');
   if (String(password || '').length < 6 || String(password).length > 72) throw new HttpError(400, 'Password must be 6 to 72 characters');
@@ -389,36 +400,12 @@ r.post('/customer/register', wrap(async (req, res) => {
     const [owned] = await q('SELECT 1 FROM orders WHERE customer_phone=? AND order_number=? LIMIT 1', [phone, clean(order_number, 20).toUpperCase()]);
     const [anyOrder] = await q('SELECT 1 FROM orders WHERE customer_phone=? LIMIT 1', [phone]);
     if (anyOrder && !owned) throw new HttpError(403, 'For your security, enter one of your previous order numbers (it is on your bill / WhatsApp message) to set up your account.', { need_order_number: true });
-    await q('UPDATE users SET password_hash=?, name=? WHERE id=?', [hash, name, u.id]);
-    return res.status(201).json({ token: signCustomer(u), user: publicUser({ ...u, name }) });
+    await q('UPDATE users SET password_hash=?, name=?, email=COALESCE(?, email) WHERE id=?', [hash, name, email || null, u.id]);
+    return res.status(201).json({ token: signCustomer(u), user: publicUser({ ...u, name, email: email || u.email }) });
   }
-  const id = (await q('INSERT INTO users (name,phone,password_hash) VALUES (?,?,?)', [name, phone, hash])).insertId;
-  const user = { id, name, phone };
+  const id = (await q('INSERT INTO users (name,phone,password_hash,email) VALUES (?,?,?,?)', [name, phone, hash, email || null])).insertId;
+  const user = { id, name, phone, email };
   res.status(201).json({ token: signCustomer(user), user: publicUser(user) });
-}));
-
-
-r.post('/customer/recover-with-order', wrap(async (req, res) => {
-  const phone = String(req.body?.phone || '');
-  const orderNumber = clean(req.body?.order_number, 20).toUpperCase();
-  const pincode = String(req.body?.pincode || '');
-  const next = String(req.body?.new_password || '');
-  if (!isPhone(phone) || !/^\d{6}$/.test(pincode) || !orderNumber || next.length < 6 || next.length > 72) {
-    throw new HttpError(400, 'Enter your 10-digit mobile number, previous order number, 6-digit delivery pincode and a password of at least 6 characters.');
-  }
-  const [u] = await q('SELECT id,reset_attempts,reset_locked_until,(reset_locked_until > NOW()) AS is_locked FROM users WHERE phone=?', [phone]);
-  const generic = 'We could not verify these details. Check your mobile number, order number and delivery pincode, then try again.';
-  if (!u) throw new HttpError(400, generic);
-  if (u.is_locked) throw new HttpError(429, 'Too many incorrect attempts. Please try again in one hour.');
-  const [owned] = await q('SELECT id FROM orders WHERE customer_phone=? AND order_number=? AND pincode=? LIMIT 1', [phone, orderNumber, pincode]);
-  if (!owned) {
-    const attempts = Number(u.reset_attempts || 0) + 1;
-    await q('UPDATE users SET reset_attempts=?, reset_locked_until=IF(? >= 5, DATE_ADD(NOW(), INTERVAL 1 HOUR), reset_locked_until) WHERE id=?', [attempts, attempts, u.id]);
-    throw new HttpError(attempts >= 5 ? 429 : 400, attempts >= 5 ? 'Too many incorrect attempts. Please try again in one hour.' : generic);
-  }
-  const hash = await bcrypt.hash(next, 10);
-  await q('UPDATE users SET password_hash=?, reset_attempts=0, reset_locked_until=NULL WHERE id=?', [hash, u.id]);
-  res.json({ ok: true, message: 'Password updated. You can now sign in with your new password.' });
 }));
 
 r.post('/customer/login', wrap(async (req, res) => {
@@ -427,6 +414,76 @@ r.post('/customer/login', wrap(async (req, res) => {
   const ok = u?.password_hash ? await bcrypt.compare(String(password || ''), u.password_hash) : false;
   if (!ok) throw new HttpError(401, 'Incorrect mobile number or password');
   res.json({ token: signCustomer(u), user: publicUser(u) });
+}));
+
+/* ---------- Self-service password recovery (free, no admin involved) ---------- */
+// 1) Email code: the customer gets a 6-digit code on the recovery e-mail saved in their account
+r.post('/customer/forgot', wrap(async (req, res) => {
+  const { phone } = req.body || {};
+  if (!isPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit mobile number');
+  if (!mailConfigured()) throw new HttpError(503, 'Email recovery is not available yet. Please use "Recover with order details" instead.', { email_recovery: false });
+  if (sendLimit.blocked(phone)) throw new HttpError(429, 'Too many requests for this number. Please try again after an hour.');
+  sendLimit.hit(phone);   // counted for every number, so the limiter cannot be used to find out which numbers have accounts
+  const [u] = await q('SELECT * FROM users WHERE phone=?', [phone]);
+  if (u?.password_hash && u.email) {
+    const code = String(crypto.randomInt(100000, 1000000));
+    await q('UPDATE users SET reset_code_hash=?, reset_code_expires=DATE_ADD(NOW(), INTERVAL 15 MINUTE), reset_attempts=0 WHERE id=?', [codeHash(u.id, code), u.id]);
+    try {
+      await sendMail({
+        to: u.email, subject: `Your Vertex Health password reset code: ${code}`,
+        text: `Hi ${u.name},\n\nYour password reset code is ${code}. It is valid for 15 minutes.\nIf you did not ask for this, you can ignore this email: your password has not changed.\n\nVertex Health`,
+        html: `<p>Hi ${String(u.name).replace(/[<>&]/g, '')},</p><p>Your password reset code is:</p><p style="font-size:28px;font-weight:800;letter-spacing:6px">${code}</p><p>It is valid for 15 minutes. If you did not ask for this, ignore this email: your password has not changed.</p><p>Vertex Health</p>`,
+      });
+    } catch (e) { console.error('Reset email failed:', e.message); }
+  }
+  res.json({ ok: true, message: 'If this number has an account with a recovery email, we have sent a 6-digit code to it. The code is valid for 15 minutes.' });
+}));
+
+r.post('/customer/reset-password', wrap(async (req, res) => {
+  const { phone, code } = req.body || {};
+  if (!isPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit mobile number');
+  const next = okPassword(req.body?.new_password);
+  const bad = new HttpError(400, 'That code is not correct or has expired. Please request a new one.');
+  const [u] = await q('SELECT id, reset_code_hash, reset_attempts, (reset_code_expires > NOW()) live FROM users WHERE phone=?', [phone]);
+  if (!u?.reset_code_hash || !u.live || u.reset_attempts >= 5) throw bad;
+  const given = Buffer.from(codeHash(u.id, String(code ?? '').trim()), 'hex'), real = Buffer.from(u.reset_code_hash, 'hex');
+  if (given.length !== real.length || !crypto.timingSafeEqual(given, real)) { await q('UPDATE users SET reset_attempts = reset_attempts + 1 WHERE id=?', [u.id]); throw bad; }
+  await q('UPDATE users SET password_hash=?, reset_code_hash=NULL, reset_code_expires=NULL, reset_attempts=0 WHERE id=?', [await bcrypt.hash(next, 10), u.id]);
+  res.json({ ok: true, message: 'Password updated. You can sign in now.' });
+}));
+
+// 2) Order details: for customers without a recovery email. Needs the mobile number + a previous order number + that order's pincode.
+r.post('/customer/recover-with-order', wrap(async (req, res) => {
+  const { phone, order_number, pincode } = req.body || {};
+  if (!isPhone(phone)) throw new HttpError(400, 'Enter a valid 10-digit mobile number');
+  const next = okPassword(req.body?.new_password);
+  if (orderRecoverLimit.blocked(phone)) throw new HttpError(429, 'Too many wrong attempts for this number. Please try again after an hour.');
+  const [u] = await q('SELECT id FROM users WHERE phone=? AND password_hash IS NOT NULL', [phone]);
+  const [match] = u ? await q('SELECT 1 FROM orders WHERE customer_phone=? AND order_number=? AND pincode=? LIMIT 1', [phone, clean(order_number, 20).toUpperCase(), clean(pincode, 6)]) : [];
+  if (!u || !match) { orderRecoverLimit.hit(phone); throw new HttpError(400, 'These details do not match our records. Check the order number on your bill or WhatsApp message and the pincode it was delivered to.'); }
+  orderRecoverLimit.clear(phone);
+  await q('UPDATE users SET password_hash=?, reset_code_hash=NULL, reset_code_expires=NULL, reset_attempts=0 WHERE id=?', [await bcrypt.hash(next, 10), u.id]);
+  res.json({ ok: true, message: 'Password updated. You can sign in now.' });
+}));
+
+// Logged-in customers: change password, and save / change the recovery email (needs the current password)
+r.post('/customer/change-password', requireCustomer, wrap(async (req, res) => {
+  const { current_password } = req.body || {};
+  const next = okPassword(req.body?.new_password);
+  const [u] = await q('SELECT * FROM users WHERE id=?', [req.customer.uid]);
+  if (!u?.password_hash || !(await bcrypt.compare(String(current_password || ''), u.password_hash))) throw new HttpError(401, 'Your current password is not correct');
+  if (next === String(current_password)) throw new HttpError(400, 'Please choose a password different from the current one');
+  await q('UPDATE users SET password_hash=?, reset_code_hash=NULL, reset_code_expires=NULL WHERE id=?', [await bcrypt.hash(next, 10), u.id]);
+  res.json({ ok: true, message: 'Password updated' });
+}));
+
+r.post('/customer/email', requireCustomer, wrap(async (req, res) => {
+  const email = cleanEmail(req.body?.email);
+  if (!EMAIL_RE.test(email)) throw new HttpError(400, 'Enter a valid email address');
+  const [u] = await q('SELECT * FROM users WHERE id=?', [req.customer.uid]);
+  if (!u?.password_hash || !(await bcrypt.compare(String(req.body?.current_password || ''), u.password_hash))) throw new HttpError(401, 'Your current password is not correct');
+  await q('UPDATE users SET email=? WHERE id=?', [email, u.id]);
+  res.json({ ok: true, email_masked: maskEmail(email) });
 }));
 
 export default r;

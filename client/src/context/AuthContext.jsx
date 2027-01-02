@@ -32,6 +32,11 @@ export function AuthProvider({ children }) {
   };
   const login = async (p, password) => finishLogin(await api.customerLogin(p, password));
   const register = async (b) => finishLogin(await api.customerRegister(b));
+  const changePassword = (current, next) => api.customerChangePassword({ current_password: current, new_password: next }, ctoken);
+  const setEmail = async (email, currentPassword) => {
+    const r = await api.customerSetEmail({ email, current_password: currentPassword }, ctoken);
+    const u = { ...user, email_masked: r.email_masked }; localStorage.setItem('vh_cuser', JSON.stringify(u)); setUser(u); return r;
+  };
   const logout = () => { localStorage.removeItem('vh_ctoken'); localStorage.removeItem('vh_cuser'); setCtoken(''); setUser(null); setMember(null); };
 
   const adminLogin = async (u, p) => { const { token } = await api.admin().login(u, p); sessionStorage.setItem('vh_admin', token); setAdminToken(token); };
@@ -40,6 +45,6 @@ export function AuthProvider({ children }) {
   // restore VIP status for a remembered / signed-in phone once
   useEffect(() => { if (phone) api.verifyMember(phone).then((r) => setMember(r.is_member ? r : null)).catch(() => {}); }, []); // eslint-disable-line
 
-  const value = useMemo(() => ({ phone, member, verify, rememberPhone, forgetPhone, user, ctoken, loggedIn: !!ctoken, login, register, logout, adminToken, adminLogin, adminLogout }), [phone, member, user, ctoken, adminToken, verify]); // eslint-disable-line
+  const value = useMemo(() => ({ phone, member, verify, rememberPhone, forgetPhone, user, ctoken, loggedIn: !!ctoken, login, register, logout, changePassword, setEmail, adminToken, adminLogin, adminLogout }), [phone, member, user, ctoken, adminToken, verify]); // eslint-disable-line
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

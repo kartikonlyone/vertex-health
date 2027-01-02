@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, Crown, FileText, KeyRound, LogIn, LogOut, RotateCcw, Star, UserPlus } from 'lucide-react';
+import { ChevronDown, Crown, FileText, KeyRound, LogIn, LogOut, Mail, RotateCcw, Star, UserPlus } from 'lucide-react';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
@@ -9,7 +9,7 @@ import { effQty, fmtDate, inr } from '../utils';
 
 export default function AccountModal({ onClose, products, config }) {
   const auth = useAuth(); const cart = useCart();
-  const [data, setData] = useState(null); const [busy, setBusy] = useState(false);
+  const [data, setData] = useState(null); const [busy, setBusy] = useState(false); const [showPw, setShowPw] = useState(false);
   const [open, setOpen] = useState(null); const [bill, setBill] = useState(null); const [rate, setRate] = useState(null);
 
   const load = async () => {
@@ -28,7 +28,7 @@ export default function AccountModal({ onClose, products, config }) {
     if (added) { onClose(); cart.setOpen(true); }
   };
 
-  if (!auth.loggedIn) return <Modal title="My Account & Bills" onClose={onClose}><AuthForms /></Modal>;
+  if (!auth.loggedIn) return <Modal title="My Account & Bills" onClose={onClose}><AuthForms config={config} /></Modal>;
 
   const prof = data?.profile;
   return (
@@ -41,8 +41,11 @@ export default function AccountModal({ onClose, products, config }) {
               : prof?.pending_plan ? <div className="mt-1 text-sm text-teal-50">VIP pass “{prof.pending_plan.plan_name}” activates after your order is delivered and paid</div>
               : <div className="mt-1 text-sm text-teal-50">Not a VIP member yet</div>}
           </div>
-          <button onClick={() => { auth.logout(); onClose(); }} className="btn !bg-white/15 !px-3 text-white hover:!bg-white/25"><LogOut size={15} />Sign out</button>
+          <div className="flex flex-col gap-1.5"><button onClick={() => { auth.logout(); onClose(); }} className="btn !bg-white/15 !px-3 text-white hover:!bg-white/25"><LogOut size={15} />Sign out</button>
+            <button onClick={() => setShowPw((v) => !v)} className="btn !bg-white/15 !px-3 text-white hover:!bg-white/25"><KeyRound size={15} />Change password</button></div>
         </div>
+        {showPw && <ChangePasswordForm onDone={() => setShowPw(false)} />}
+        {!auth.user.email_masked && !showPw && <RecoveryEmailForm />}
 
         {!data || busy ? <div className="py-8"><Spinner /></div> : data.orders.length === 0 ? <p className="rounded-xl bg-slate-50 p-6 text-center text-sm text-slate-500">No orders yet.</p> : (
           <>
@@ -76,11 +79,12 @@ export default function AccountModal({ onClose, products, config }) {
   );
 }
 
-function AuthForms() {
+const fail = (er) => (er?.message || 'Something went wrong');
+
+function AuthForms({ config }) {
   const auth = useAuth();
-  const [tab, setTab] = useState('login');
-  const [forgot, setForgot] = useState(false);
-  const [f, setF] = useState({ name: '', phone: auth.phone || '', password: '', order_number: '' });
+  const [tab, setTab] = useState('login'); const [forgot, setForgot] = useState(false);
+  const [f, setF] = useState({ name: '', phone: auth.phone || '', password: '', email: '', order_number: '' });
   const [needOrder, setNeedOrder] = useState(false); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
   const set = (k) => (e) => setF({ ...f, [k]: k === 'phone' ? e.target.value.replace(/\D/g, '') : e.target.value });
   const submit = async (e) => {
@@ -88,10 +92,10 @@ function AuthForms() {
     try {
       if (tab === 'login') await auth.login(f.phone, f.password); else await auth.register(f);
       toast(tab === 'login' ? 'Signed in' : 'Account created');
-    } catch (er) { setErr(er.message); if (er.data?.need_order_number) setNeedOrder(true); } finally { setBusy(false); }
+    } catch (er) { setErr(fail(er)); if (er.data?.need_order_number) setNeedOrder(true); } finally { setBusy(false); }
   };
   const ok = f.phone.length === 10 && f.password.length >= (tab === 'login' ? 1 : 6) && (tab === 'login' || f.name.trim().length >= 2);
-  if (forgot) return <ForgotPassword initialPhone={f.phone} onBack={() => { setForgot(false); setErr(''); }} />;
+  if (forgot) return <ForgotFlow config={config} phone={f.phone} onBack={() => setForgot(false)} />;
   return (
     <form onSubmit={submit} className="mx-auto max-w-sm space-y-3 py-2">
       <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 text-sm font-semibold">
@@ -101,44 +105,129 @@ function AuthForms() {
       {tab === 'register' && <div><label className="label">Full name</label><input className="input" value={f.name} onChange={set('name')} autoComplete="name" /></div>}
       <div><label className="label">Mobile number</label><input className="input" inputMode="numeric" maxLength={10} value={f.phone} onChange={set('phone')} placeholder="10-digit mobile number" autoComplete="tel" /></div>
       <div><label className="label">{tab === 'register' ? 'Create password (min 6 characters)' : 'Password'}</label><input type="password" className="input" value={f.password} onChange={set('password')} autoComplete={tab === 'login' ? 'current-password' : 'new-password'} /></div>
-      {tab === 'register' && needOrder && <div><label className="label">A previous order number</label><input className="input uppercase" value={f.order_number} onChange={set('order_number')} placeholder="e.g. VH261219AB12" /><p className="mt-1 text-[11px] text-slate-500">Enter an order number from your bill or WhatsApp message to verify ownership.</p></div>}
+      {tab === 'register' && <div><label className="label">Email for password recovery (recommended)</label><input type="email" className="input" value={f.email} onChange={set('email')} placeholder="you@example.com" autoComplete="email" /><p className="mt-1 text-[11px] text-slate-500">Only used to send you a code if you ever forget your password.</p></div>}
+      {tab === 'register' && needOrder && <div><label className="label">A previous order number</label><input className="input uppercase" value={f.order_number} onChange={set('order_number')} placeholder="e.g. VH261219AB12" /><p className="mt-1 text-[11px] text-slate-500">You have ordered before with this number. For your security, enter any old order number from your bill or WhatsApp message.</p></div>}
       {err && <p className="rounded-xl bg-rose-50 p-2.5 text-sm text-rose-700">{err}</p>}
       <button disabled={!ok || busy} className="btn-primary w-full">{busy ? 'Please wait…' : tab === 'login' ? 'Sign in' : 'Create account'}</button>
-      {tab === 'login' && <button type="button" onClick={() => setForgot(true)} className="block w-full text-center text-xs font-semibold text-brand underline"><KeyRound size={13} className="mr-1 inline" />Forgot password? Reset using a previous order</button>}
+      {tab === 'login' && <button type="button" onClick={() => setForgot(true)} className="block w-full text-center text-xs font-semibold text-brand underline">Forgot password?</button>}
     </form>
   );
 }
 
-function ForgotPassword({ initialPhone, onBack }) {
+/* ---------- Forgot password: the customer recovers the account without any help from the store ---------- */
+function ForgotFlow({ config, phone: initial, onBack }) {
   const auth = useAuth();
-  const [f, setF] = useState({ phone: initialPhone || '', order_number: '', pincode: '', password: '', confirm: '' });
-  const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [done, setDone] = useState(false);
-  const set = (k) => (e) => setF({ ...f, [k]: ['phone', 'pincode'].includes(k) ? e.target.value.replace(/\D/g, '') : e.target.value });
-  const valid = f.phone.length === 10 && f.order_number.trim().length > 0 && f.pincode.length === 6 && f.password.length >= 6 && f.password === f.confirm;
-  const submit = async (e) => {
+  const emailOk = config?.email_recovery !== false;
+  const [method, setMethod] = useState(emailOk ? 'email' : 'order');
+  const [step, setStep] = useState(1); const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [info, setInfo] = useState('');
+  const [f, setF] = useState({ phone: initial || '', code: '', order_number: '', pincode: '', next: '', again: '' });
+  const set = (k) => (e) => setF({ ...f, [k]: ['phone', 'code', 'pincode'].includes(k) ? e.target.value.replace(/\D/g, '') : e.target.value });
+  const pwOk = f.next.length >= 6 && f.next === f.again;
+
+  const sendCode = async (e) => {
+    e.preventDefault(); setBusy(true); setErr('');
+    try { const r = await api.customerForgot(f.phone); setInfo(r.message); setStep(2); } catch (er) { setErr(fail(er)); } finally { setBusy(false); }
+  };
+  const finish = async (e) => {
     e.preventDefault(); setBusy(true); setErr('');
     try {
-      await api.customerRecoverWithOrder({ phone: f.phone, order_number: f.order_number.trim().toUpperCase(), pincode: f.pincode, new_password: f.password });
-      setDone(true);
-      await auth.login(f.phone, f.password);
-      toast('Password reset. You are now signed in.');
-    } catch (er) { setErr(er.message || 'Could not reset password. Please check your details.'); } finally { setBusy(false); }
+      if (method === 'email') await api.customerReset({ phone: f.phone, code: f.code, new_password: f.next });
+      else await api.customerRecoverWithOrder({ phone: f.phone, order_number: f.order_number, pincode: f.pincode, new_password: f.next });
+      toast('Password updated. Signing you in…');
+      await auth.login(f.phone, f.next);   // signed in straight away
+    } catch (er) { setErr(fail(er)); } finally { setBusy(false); }
   };
-  if (done && !auth.loggedIn) return <div className="mx-auto max-w-sm space-y-3 py-4"><div className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">Your password has been updated. Please sign in with your new password.</div><button className="btn-primary w-full" onClick={onBack}>Back to sign in</button></div>;
+  const pwFields = (
+    <>
+      <div><label className="label">New password (min 6 characters)</label><input type="password" className="input" value={f.next} onChange={set('next')} autoComplete="new-password" /></div>
+      <div><label className="label">Repeat new password</label><input type="password" className="input" value={f.again} onChange={set('again')} autoComplete="new-password" /></div>
+      {f.again && f.next !== f.again && <p className="text-xs text-rose-600">The two passwords do not match.</p>}
+    </>
+  );
   return (
-    <form onSubmit={submit} className="mx-auto max-w-sm space-y-3 py-2">
-      <div className="flex items-center gap-2"><KeyRound size={18} className="text-brand" /><h3 className="font-bold">Reset your password</h3></div>
-      <p className="text-sm text-slate-600">No admin or email needed. Verify one of your previous orders with its order number and delivery pincode.</p>
-      <div><label className="label">Mobile number used for the order</label><input className="input" inputMode="numeric" maxLength={10} value={f.phone} onChange={set('phone')} placeholder="10-digit mobile number" /></div>
-      <div><label className="label">Previous order number</label><input className="input uppercase" value={f.order_number} onChange={set('order_number')} placeholder="From your bill / WhatsApp" /></div>
-      <div><label className="label">Delivery pincode of that order</label><input className="input" inputMode="numeric" maxLength={6} value={f.pincode} onChange={set('pincode')} placeholder="6-digit pincode" /></div>
-      <div><label className="label">New password</label><input type="password" className="input" value={f.password} onChange={set('password')} autoComplete="new-password" placeholder="At least 6 characters" /></div>
-      <div><label className="label">Confirm new password</label><input type="password" className="input" value={f.confirm} onChange={set('confirm')} autoComplete="new-password" /></div>
-      {f.confirm && f.password !== f.confirm && <p className="text-xs text-rose-600">Passwords do not match.</p>}
-      {err && <p className="rounded-xl bg-rose-50 p-2.5 text-sm text-rose-700">{err}</p>}
-      <button disabled={!valid || busy} className="btn-primary w-full">{busy ? 'Verifying…' : 'Verify & reset password'}</button>
+    <div className="mx-auto max-w-sm space-y-3 py-2">
+      <h3 className="flex items-center gap-2 text-base font-bold"><KeyRound size={18} className="text-brand" />Reset your password</h3>
+      <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 text-xs font-semibold" role="group">
+        <button type="button" onClick={() => { setMethod('email'); setStep(1); setErr(''); }} disabled={!emailOk} className={`flex items-center justify-center gap-1.5 rounded-lg py-2 disabled:opacity-40 ${method === 'email' ? 'bg-white shadow' : 'text-slate-500'}`}><Mail size={13} />Email code</button>
+        <button type="button" onClick={() => { setMethod('order'); setStep(1); setErr(''); }} className={`rounded-lg py-2 ${method === 'order' ? 'bg-white shadow' : 'text-slate-500'}`}>Order details</button>
+      </div>
+
+      {method === 'email' && step === 1 && (
+        <form onSubmit={sendCode} className="space-y-3">
+          <p className="text-sm text-slate-600">We will email a 6-digit code to the recovery email saved in your account.</p>
+          <div><label className="label">Mobile number</label><input className="input" inputMode="numeric" maxLength={10} value={f.phone} onChange={set('phone')} placeholder="10-digit mobile number" /></div>
+          {err && <p className="rounded-xl bg-rose-50 p-2.5 text-sm text-rose-700">{err}</p>}
+          <button disabled={f.phone.length !== 10 || busy} className="btn-primary w-full">{busy ? 'Sending…' : 'Send code'}</button>
+          <p className="text-center text-[11px] text-slate-500">No recovery email saved? Use the “Order details” tab.</p>
+        </form>)}
+
+      {method === 'email' && step === 2 && (
+        <form onSubmit={finish} className="space-y-3">
+          <p className="rounded-xl bg-emerald-50 p-2.5 text-sm text-emerald-800">{info}</p>
+          <div><label className="label">6-digit code</label><input className="input tracking-[0.4em]" inputMode="numeric" maxLength={6} value={f.code} onChange={set('code')} placeholder="······" autoComplete="one-time-code" /></div>
+          {pwFields}
+          {err && <p className="rounded-xl bg-rose-50 p-2.5 text-sm text-rose-700">{err}</p>}
+          <button disabled={f.code.length !== 6 || !pwOk || busy} className="btn-primary w-full">{busy ? 'Please wait…' : 'Reset password'}</button>
+          <button type="button" onClick={() => { setStep(1); setErr(''); }} className="block w-full text-center text-xs font-semibold text-slate-500 underline">Send a new code</button>
+        </form>)}
+
+      {method === 'order' && (
+        <form onSubmit={finish} className="space-y-3">
+          <p className="text-sm text-slate-600">Enter your mobile number and the details of any order you placed before. You will find the order number on your bill or WhatsApp message.</p>
+          <div><label className="label">Mobile number</label><input className="input" inputMode="numeric" maxLength={10} value={f.phone} onChange={set('phone')} placeholder="10-digit mobile number" /></div>
+          <div><label className="label">Previous order number</label><input className="input uppercase" value={f.order_number} onChange={set('order_number')} placeholder="e.g. VH261219AB12" /></div>
+          <div><label className="label">Delivery pincode of that order</label><input className="input" inputMode="numeric" maxLength={6} value={f.pincode} onChange={set('pincode')} placeholder="6-digit pincode" /></div>
+          {pwFields}
+          {err && <p className="rounded-xl bg-rose-50 p-2.5 text-sm text-rose-700">{err}</p>}
+          <button disabled={f.phone.length !== 10 || !f.order_number.trim() || f.pincode.length !== 6 || !pwOk || busy} className="btn-primary w-full">{busy ? 'Please wait…' : 'Reset password'}</button>
+        </form>)}
+
       <button type="button" onClick={onBack} className="block w-full text-center text-xs font-semibold text-slate-500 underline">Back to sign in</button>
-      <p className="text-center text-[11px] text-slate-400">For account security, repeated incorrect attempts are temporarily blocked.</p>
+    </div>
+  );
+}
+
+function ChangePasswordForm({ onDone }) {
+  const auth = useAuth();
+  const [f, setF] = useState({ current: '', next: '', again: '' }); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const ok = f.current && f.next.length >= 6 && f.next === f.again;
+  const submit = async (e) => {
+    e.preventDefault(); setBusy(true); setErr('');
+    try { await auth.changePassword(f.current, f.next); toast('Password updated'); onDone(); } catch (er) { setErr(fail(er)); } finally { setBusy(false); }
+  };
+  return (
+    <form onSubmit={submit} className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+      <div className="text-sm font-bold">Change password</div>
+      <div><label className="label">Current password</label><input type="password" className="input" value={f.current} onChange={set('current')} autoComplete="current-password" /></div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div><label className="label">New password (min 6 characters)</label><input type="password" className="input" value={f.next} onChange={set('next')} autoComplete="new-password" /></div>
+        <div><label className="label">Repeat new password</label><input type="password" className="input" value={f.again} onChange={set('again')} autoComplete="new-password" /></div>
+      </div>
+      {f.again && f.next !== f.again && <p className="text-xs text-rose-600">The two new passwords do not match.</p>}
+      {err && <p className="rounded-xl bg-rose-50 p-2.5 text-sm text-rose-700">{err}</p>}
+      <button disabled={!ok || busy} className="btn-primary w-full">{busy ? 'Saving…' : 'Update password'}</button>
+    </form>
+  );
+}
+
+function RecoveryEmailForm() {
+  const auth = useAuth();
+  const [email, setEmail] = useState(''); const [pw, setPw] = useState(''); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
+  const submit = async (e) => {
+    e.preventDefault(); setBusy(true); setErr('');
+    try { await auth.setEmail(email, pw); toast('Recovery email saved'); } catch (er) { setErr(fail(er)); } finally { setBusy(false); }
+  };
+  return (
+    <form onSubmit={submit} className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+      <div className="flex items-center gap-2 text-sm font-bold text-amber-900"><Mail size={16} />Add a recovery email</div>
+      <p className="text-xs text-amber-800">If you ever forget your password, we can email you a code to reset it yourself. Takes 10 seconds.</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div><label className="label">Email</label><input type="email" className="input" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" /></div>
+        <div><label className="label">Your password (to confirm)</label><input type="password" className="input" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" /></div>
+      </div>
+      {err && <p className="rounded-xl bg-rose-50 p-2.5 text-sm text-rose-700">{err}</p>}
+      <button disabled={!email.includes('@') || !pw || busy} className="btn-primary w-full">{busy ? 'Saving…' : 'Save recovery email'}</button>
     </form>
   );
 }

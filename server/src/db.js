@@ -77,13 +77,10 @@ export async function ensureSchema() {
 
     let c = await colsOf('users');
     await addCol('users', c, 'password_hash', 'VARCHAR(100) NULL');
+    await addCol('users', c, 'email', 'VARCHAR(120) NULL');
+    await addCol('users', c, 'reset_code_hash', 'CHAR(64) NULL');
+    await addCol('users', c, 'reset_code_expires', 'DATETIME NULL');
     await addCol('users', c, 'reset_attempts', 'INT NOT NULL DEFAULT 0');
-    await addCol('users', c, 'reset_locked_until', 'DATETIME NULL');
-
-    c = await colsOf('delivery_slots');
-    await addCol('delivery_slots', c, 'available_date', 'DATE NULL');
-    await addCol('delivery_slots', c, 'allow_today', 'BOOLEAN NOT NULL DEFAULT FALSE');
-    await addCol('delivery_slots', c, 'closed_date', 'DATE NULL');
 
     c = await colsOf('products');
     if (c.get('image_url') && Number(c.get('image_url').len) < 1000) { await q('ALTER TABLE products MODIFY COLUMN image_url VARCHAR(1000) NULL'); log('products.image_url length'); }
@@ -113,6 +110,10 @@ export async function ensureSchema() {
     const missing = await q('SELECT id FROM orders WHERE bill_token IS NULL');
     for (const r of missing) await q('UPDATE orders SET bill_token=? WHERE id=?', [newToken(16), r.id]);
     if (missing.length) log(`bill_token for ${missing.length} orders`);
+
+    c = await colsOf('delivery_slots');
+    await addCol('delivery_slots', c, 'closed_date', 'DATE NULL');
+    await addCol('delivery_slots', c, 'slot_date', 'DATE NULL');   // set = one-day slot, empty = repeats every day
 
     c = await colsOf('order_items');
     const addedItemStatus = await addCol('order_items', c, 'item_status', "ENUM('Pending','Delivered','Rejected') NOT NULL DEFAULT 'Pending'");
